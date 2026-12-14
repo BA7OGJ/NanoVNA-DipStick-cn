@@ -101,6 +101,8 @@ Lite 的界面本来就不使用这些功能。**H4 版本的 SD 卡功能不受
 tools/build_f072.sh           # 编译并检查尺寸、符号约定
 tools/build_f072.sh clean     # 清理后重新编译
 tools/build_f072.sh smith     # 带 Smith 圆图的版本（SMITH=1）
+tools/build_f072.sh debug     # 调试版：USB 运行时日志（DT_DEBUG=1）
+tools/build_f072.sh debug flash   # 编译调试版并烧写（选项可组合）
 tools/build_f072.sh flash     # 编译后通过 DFU 烧写 build/H.bin
 ```
 
@@ -121,7 +123,42 @@ make TARGET=F072 -j$(nproc)
 dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/H.bin
 ```
 
-## 7. 测试
+## 7. USB 运行时日志（调试构建）
+
+调试版在 RAM 里记录运行日志，可通过 USB 串口读取：
+
+```bash
+tools/build_f072.sh debug          # 编译调试版
+tools/build_f072.sh debug flash    # 编译并烧写
+```
+
+记录的内容：
+
+- 启动版本（`boot Lite 0.16`）
+- 界面切换（`view check sel 0`）
+- 按键与触摸（`key 3 vmenu`、`touch 120,140 vcheck`）
+- 每秒一条扫描结果（`sweep check swr 1.27 dip 14.100MHz ...`）
+- 校准步骤、误判检查与保存结果（`cal measure step 1 warn 0`、`cal saved slot 0 bad 0`）
+
+PC 端用任意串口工具（minicom、screen、PuTTY 等；Linux 一般为
+`/dev/ttyACM0`，115200 8N1），先发一次回车进入命令行，然后：
+
+```text
+dtlog          一次性回读 RAM 中的日志
+dtlog on       实时输出新日志（边操作边看）
+dtlog off      停止实时输出
+dtlog clear    清空日志
+```
+
+说明：
+
+- 日志保存在 RAM（Lite 为 1 KB），复位即清空；满了自动丢弃最旧的行。
+- 普通构建里日志代码会被编译为空，不占 Flash/RAM，行为和界面完全不变。
+- 调试版资源：Flash 80416 / 98304 字节（余约 17.9 KB），RAM 15760 / 16384
+  字节（余 624）。`dtlog on` 时日志由界面线程直接写 USB，主机不接收时
+  可能拖慢界面，调试完请执行 `dtlog off`。
+
+## 8. 测试
 
 - PC 模拟器（`tools/sim/dtl_sim.c`）已同步：使用 `tools/sim/lite_font.h` 中的
   点阵字体副本，并更新了 `tools/sim/lite_golden.txt` 的界面指纹。
@@ -137,7 +174,7 @@ gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size \
 - 已验证：F072 默认构建、`SMITH=1` 构建、F303（H4）构建均通过；
   Lite 模拟器全部断言通过。
 
-## 8. 已知限制
+## 9. 已知限制
 
 - 汉化范围限于菜单和标题，界面上其它文字仍为英文（见第 1 节）。
 - 新增中文需要重新运行 `tools/cjkfont.py`，并把生成的两个文件一起提交。

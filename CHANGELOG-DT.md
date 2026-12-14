@@ -16,7 +16,9 @@ DipStick Lite（2.8" NanoVNA-H，STM32F072）的本地化改动，H4 版本不�
 - **删除平滑字体（Lite）**：不再编译 `dt_fonts.c`、`dt_gfx.c`、
   `dt_screens.c`；`dtl_ui.c` 的文字层改用固件自带的点阵字体并支持 UTF-8、
   换行和裁剪。
-- **新增编译脚本**：`tools/build_f072.sh`（`clean` / `smith` / `flash`）。
+- **新增编译脚本**：`tools/build_f072.sh`（`clean` / `smith` / `debug` / `flash`）。
+- **USB 运行时日志**：`DT_DEBUG=1` 构建在 RAM 记录启动、界面切换、按键/触摸、
+  每秒扫描结果和校准过程；USB 串口下 `dtlog` 回读、`dtlog on` 实时输出。
 - **修复**：扫描刷新时大号 SWR 数字的背景会擦掉分隔线；数字字距过宽会压到
   右侧星级图标。
 - **测试**：Lite 模拟器同步更新（`tools/sim/lite_font.h`、`lite_golden.txt`）。

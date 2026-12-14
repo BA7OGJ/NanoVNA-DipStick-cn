@@ -47,6 +47,18 @@ void lcd_set_rotation(uint8_t r);
 #define C_KEY    RGB565(40, 40, 40)
 
 enum { LV_MENU, LV_CHECK, LV_BANDS, LV_TUNE, LV_CHART, LV_CABLE, LV_COAX, LV_CAL_SETUP, LV_CAL_STEP, LV_CAL_DONE, LV_ABOUT, LV_HF, LV_SMITH, LV_KEYPAD, LV_SETTINGS };
+
+// Runtime log over USB (DT_DEBUG builds: `make TARGET=F072 DT_DEBUG=1`).
+// PC side: `dtlog` dumps the RAM log, `dtlog on` streams new lines as they happen.
+#ifdef DT_DEBUG
+#define L_LOG(...) DT_LOG(__VA_ARGS__)
+static const char *l_view_name(int v) {
+  static const char *const n[] = {"menu", "check", "bands", "tune", "chart", "cable", "coax", "cal_setup", "cal_step", "cal_done", "about", "hf", "smith", "keypad", "settings"};
+  return (unsigned)v < sizeof n / sizeof n[0] ? n[v] : "?";
+}
+#else
+#define L_LOG(...) do {} while (0)
+#endif
 // PC link: USB or the board's serial pins, the stock CONNECTION setting. A unit
 // that had it on SERIAL before DipStick went in answers nothing over USB, and
 // the stock menu that changes it is gone (issue #20), so the menu lists it.
@@ -368,6 +380,7 @@ static void l_draw_stars(int x, int y, int n) {
 // Bands and sweeps
 //------------------------------------------------------------------------------
 static void l_go(uint8_t v, uint8_t sel) {
+  L_LOG("view %s sel %d", l_view_name(v), sel);
   // A list opens on the page UP/DOWN would show
   L.view = v; L.sel = sel; L.top = sel - sel % L_ROWS; L.dirty = true; L.about_taps = 0; L.dfu_armed = 0;
 }
@@ -572,6 +585,7 @@ static uint8_t l_cal_check(uint8_t step) {
 static void l_render(void);
 
 static void l_cal_begin(uint8_t r) {
+  L_LOG("cal start range %d", r);
   L.cal_range = r;
   set_sweep_points(SWEEP_POINTS_MAX);
   set_sweep_frequency(ST_START, l_cal_ranges[r].lo);
@@ -589,6 +603,7 @@ static void l_cal_advance(void) {
   uint8_t slot = l_cal_ranges[L.cal_range].slot;
   current_props._reserved = 0;
   L.cal_bad = caldata_save(slot) != 0 || !caldata_verify(slot);
+  L_LOG("cal saved slot %d bad %d", slot, L.cal_bad);
   l_go(LV_CAL_DONE, 0);
 }
 
@@ -596,6 +611,7 @@ static void l_cal_measure(void) {
   l_busy();
   cal_collect(l_cal_type[L.cal_step]);
   L.cal_warn = l_cal_check(L.cal_step);
+  L_LOG("cal measure step %d warn %d", L.cal_step, L.cal_warn);
   if (!L.cal_warn) l_cal_advance();
   L.dirty = true;
 }
@@ -1431,6 +1447,7 @@ static void l_page(int dir) {
 
 static void l_key(int k) {
   int n = l_list_len();
+  L_LOG("key %d v%s", k, l_view_name(L.view));
   if (n) {                                         // lists: MENU (not on the main menu), UP, DOWN, the action
     if (k == 0) l_back();
     if (k == 1) l_page(-1);
@@ -1503,6 +1520,7 @@ static void l_key(int k) {
 }
 
 static void l_touch(int x, int y) {
+  L_LOG("touch %d,%d v%s", x, y, l_view_name(L.view));
   if (y >= L_KEYS_Y) { l_key((x * 4 / L_W + 1) & 3); return; }   // screen position to key (see l_keys5)
   int n = l_list_len();
   if (n && y >= L_BAR_H) {
@@ -1586,6 +1604,14 @@ static void dt_ui_input(void) {
 //------------------------------------------------------------------------------
 bool dt_ui_draw(uint16_t redraw) {
   if (!L.active) return false;
+#ifdef DT_DEBUG
+  static systime_t dbg_last; static uint32_t dbg_sweeps; static bool dbg_log;
+  if (redraw & REDRAW_PLOT) {
+    systime_t now = chVTGetSystemTimeX();
+    dbg_sweeps++;
+    if (now - dbg_last >= MS2ST(1000)) { dbg_last = now; dbg_log = true; }   // one line a second
+  } else dbg_log = false;
+#endif
   if (redraw & REDRAW_PLOT) {
     if (L.view == LV_TUNE) {
       dt_tune_read(&L.tune_swr, &L.tune_r, &L.tune_x);
@@ -1596,6 +1622,15 @@ bool dt_ui_draw(uint16_t redraw) {
       L.have = true;
       L.live = true;
     }
+#ifdef DT_DEBUG
+    if (dbg_log) {
+      if (L.view == LV_TUNE)
+        L_LOG("sweep %s f %.3fMHz swr %.2f", l_view_name(L.view), (double)L.tune_f / 1e6, (double)L.tune_swr);
+      else
+        L_LOG("sweep %s swr %.2f dip %.3fMHz flags %d n%u", l_view_name(L.view),
+              (double)L.res.swr, (double)L.res.f_dip / 1e6, L.res.flags, (unsigned)dbg_sweeps);
+    }
+#endif
   }
   if (L.dirty || L.live) l_render();
   return true;
@@ -1608,6 +1643,7 @@ void dt_ui_enter(void) {
 }
 
 void dt_ui_start(void) {
+  L_LOG("boot %s", DT_LITE_VERSION);
   dt_itu_apply(l_itu_load());
   dt_ui_enter();
   int b = (int)(L_CFG_BAND & 0x1F) - 1;

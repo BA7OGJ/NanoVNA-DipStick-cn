@@ -3536,6 +3536,7 @@ void lcd_set_rotation(uint8_t r);
 #endif
 static char dt_log_buf[DT_LOG_SIZE];
 static uint16_t dt_log_len;
+static bool dt_log_stream;                       // `dtlog on`: send new lines over USB as they happen
 
 void dt_logf(const char *fmt, ...) {
   char line[80];
@@ -3555,11 +3556,30 @@ void dt_logf(const char *fmt, ...) {
   }
   memcpy(dt_log_buf + dt_log_len, line, n);
   dt_log_len += n;
+  if (dt_log_stream && shell_stream)             // live: the log line goes out now
+    streamWrite(shell_stream, (const uint8_t *)line, n);
 }
 
 VNA_SHELL_FUNCTION(cmd_dtlog)
 {
-  (void)argc; (void)argv;
+  if (argc == 1 && !strcmp(argv[0], "on")) {
+    dt_log_stream = true;
+    shell_printf("dtlog streaming on" VNA_SHELL_NEWLINE_STR);
+    return;
+  }
+  if (argc == 1 && !strcmp(argv[0], "off")) {
+    dt_log_stream = false;
+    shell_printf("dtlog streaming off" VNA_SHELL_NEWLINE_STR);
+    return;
+  }
+  if (argc == 1 && !strcmp(argv[0], "clear")) {
+    dt_log_len = 0;
+    return;
+  }
+  if (argc == 1 && strcmp(argv[0], "dump")) {
+    shell_printf("usage: dtlog [dump|on|off|clear]" VNA_SHELL_NEWLINE_STR);
+    return;
+  }
   int a = 0;                                       // straight from the buffer: small stack
   for (int i = 0; i < dt_log_len; i++)
     if (dt_log_buf[i] == '\n') {
