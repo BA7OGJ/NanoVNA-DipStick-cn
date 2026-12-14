@@ -1,5 +1,6 @@
 # Dude Tested and Friends firmware for the NanoVNA-H4
 
+基于这个版本的简单汉化，目前没做好一些功能适配
 Turn a NanoVNA-H4 into an easy, handheld antenna analyzer: hold it with the
 ports on top, pick a band, read the SWR. Calibration walks you through it with
 an arrow pointing at the right connector.
