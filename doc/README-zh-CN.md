@@ -195,3 +195,20 @@ gcc -O1 -g -w -fsanitize=address,undefined -fno-sanitize=object-size \
 - 新增中文需要重新运行 `tools/cjkfont.py`，并把生成的两个文件一起提交。
 - `README.md` 和 `CHANGELOG-DT.md` 中关于 Lite 的版本号、Flash 余量等描述
   针对原版发布，本仓库的实际情况以本文档为准。
+
+## 10. 待办（记录，尚未实施）
+
+- [ ] **5 号大数字改用平滑字体 `dt_font_huge`**（英文平滑、中文点阵方案的最后一块）。
+  - 实测开销：字体 +4317 字节，RLE 解码代码约 +400 字节，去掉
+    `numfont16x22` 省 1012 字节，**净增约 3.7 KB**。
+  - 当前剩余 14540 字节，改后预计剩余约 10.8 KB；Smith 版再加 2.3 KB 仍够。
+  - RAM 只需多约 64 字节 RLE 解码状态（当前余 1608）。
+  - 显示：平滑大数字实际字高 49px（现在 numfont 3 倍为 66px）；`1.27` 宽 127px，
+    数值区 166px 放得下，`12.34` 会略超但实际显示 `HIGH`（走 20px 字体）。
+    与上游官方 Lite 0.16 的效果一致。
+  - 实施步骤：
+    1. 混合文字层加入 RLE 解码（`dt_font_huge` 为压缩字体）；
+    2. size 5 切换到 `dt_font_huge`，移除 `numfont` 引用；
+    3. 更新 `tools/sim/dtl_sim.c` 的像素开销测试、`lite_golden.txt` 和截图；
+    4. 同步本文档第 4/4b 节和资源数字、README、CHANGELOG。
+  - 验收：F072 普通版/调试版、F303 构建通过；模拟器全部断言通过；检查界面截图。
