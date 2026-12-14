@@ -52,7 +52,7 @@ enum { LV_MENU, LV_CHECK, LV_BANDS, LV_TUNE, LV_CHART, LV_CABLE, LV_COAX, LV_CAL
 // the stock menu that changes it is gone (issue #20), so the menu lists it.
 #ifdef DT_LITE_SMITH   // experimental: a Smith chart, in the flash freed by leaving SD card support out
 #define LM_SMITH_E LM_SMITH,
-#define LM_SMITH_S "Smith Chart",
+#define LM_SMITH_S "史密斯圆图",
 #else
 #define LM_SMITH (-1)
 #define LM_SMITH_E
@@ -64,7 +64,7 @@ enum { LM_CHECK, LM_TUNE, LM_CHART, LM_SMITH_E LM_HF, LM_CABLE, LM_COAX, LM_CAL,
 #define LM_MAIN_N  LM_GEN                  // entries on the main menu
 #define LM_SET_N   (LM_COUNT - LM_GEN)     // entries under Settings
 static const char *const l_menu[LM_COUNT] = {
-  "Antenna Check", "Tune Mode", "SWR Chart", LM_SMITH_S "HF Overview", "Cable Check", "Coax Test", "Calibrate", "Settings", "Generator", "Screen", "Jog", "Power on", "ITU region", "PC link", "Touch cal", "Firmware", "About"
+  "天线检查", "调谐模式", "驻波比图", LM_SMITH_S "短波总览", "线缆检测", "同轴测试", "校准", "设置", "信号源", "屏幕", "旋钮", "开机", "ITU 区域", "电脑连接", "触摸校准", "固件", "关于"
 };
 
 // ITU region, coded as on the H4: 0 or 1 = Region 2, 2 = Region 1, 3 = Region 3
@@ -135,145 +135,134 @@ static void l_touch_wait_up_or_cmd(void) {
 
 static void l_rotate(void) { lcd_set_rotation((L_CFG_FLAGS & L_FLAG_ROT_ALT) ? L_ROT_PORTRAIT_ALT : L_ROT_PORTRAIT); }
 
-#include "dt_fonts.h"
+#include "dtl_cjk.h"
 
 //------------------------------------------------------------------------------
-// Drawing helpers. Text uses the H4's smooth fonts (Atkinson Hyperlegible, see
-// dt_fonts.h): small for size 1, big for 2 to 4, huge digits for size 5.
+// Drawing helpers. Text uses the stock LCD bitmap fonts for ASCII and the 16 x 16
+// Chinese glyphs (dtl_cjk.c, made by tools/cjkfont.py). Size 1: the stock bold
+// 7 x 11 font; 2: the stock 11 x 14; 3 and 4: that font twice as big; 5: the stock
+// number font three times as big, digits only (other text falls back to size 4).
 // There's no screen buffer on the H, so each string is drawn on its own
 // background into the stock spi_buffer a few rows at a time and sent to the
 // screen: no extra RAM, and it paints its own background (no flicker).
 //------------------------------------------------------------------------------
 static void l_fill(int x, int y, int w, int h, pixel_t c) { background_color = c; lcd_fill(x, y, w, h); }
 
-static const dt_glyph_t *l_glyph(const dt_font_t *f, uint8_t ch) {
-  if (ch < f->first || ch > f->last) return NULL;
-  return &f->g[ch - f->first];
-}
-// The rows a font's printable characters use: y in l_text is the top of these,
-// so a size keeps about the height the stock font had (12, 20, 50 px)
-typedef struct { int8_t top, h; } l_box_t;
-static l_box_t l_font_box(const dt_font_t *f) {
-  static const dt_font_t *cf[3];                 // worked out once per font
-  static l_box_t cb[3];
-  for (int i = 0; i < 3; i++) if (cf[i] == f) return cb[i];
-  int top = 127, bot = -127;
-  for (int ch = 0x21; ch <= 0x7e && ch <= f->last; ch++) {
-    const dt_glyph_t *g = l_glyph(f, ch);
-    if (!g || !g->w) continue;
-    if (g->yo < top) top = g->yo;
-    if (g->yo + g->h > bot) bot = g->yo + g->h;
-  }
-  l_box_t r = {(int8_t)top, (int8_t)(bot - top)};
-  for (int i = 0; i < 3; i++) if (!cf[i]) { cf[i] = f; cb[i] = r; break; }
-  return r;
-}
+extern const uint8_t x7x11b_bits[], x11x14_bits[];
+
 // A string ends at '\0' or '\n' (l_lines draws one line per '\n')
 #define L_END(c) ((c) == 0 || (c) == '\n')
-static const dt_font_t *l_font(int size, const char *s) {
-  if (size < 2) return &dt_font_smallb;        // bold: thin 11px text is hard to read on the 2.8" screen
-  if (size < 5) return &dt_font_big;
-  for (const char *p = s; !L_END(*p); p++) {     // huge has digits, '.', '-', H, I only
-    const dt_glyph_t *g = l_glyph(&dt_font_huge, (uint8_t)*p);
-    if (*p != ' ' && (!g || !g->w)) return &dt_font_big;
+
+// One glyph: bits (rows of bpr bytes, MSB first), w x h pixels drawn scale times
+// each way, and how far the pen moves. bits NULL: nothing to draw
+typedef struct { const uint8_t *bits; uint8_t w, h, bpr, scale, adv; } l_glyph_t;
+
+// Next character of a UTF-8 string
+static uint32_t l_utf8(const char **p) {
+  const uint8_t *s = (const uint8_t *)*p;
+  uint32_t c = *s++;
+  int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+  if (n) c &= 0x3F >> n;
+  for (int i = 0; i < n && (*s & 0xC0) == 0x80; i++) c = c << 6 | (*s++ & 0x3F);
+  *p = (const char *)s;
+  return c;
+}
+
+static const uint8_t *l_cjk(uint32_t c) {
+  int lo = 0, hi = DTL_CJK_COUNT - 1;
+  if (c > 0xFFFF) return NULL;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    if (dtl_cjk_code[mid] == c) return dtl_cjk_bits[mid];
+    if (dtl_cjk_code[mid] < c) lo = mid + 1; else hi = mid - 1;
   }
-  return &dt_font_huge;
+  return NULL;
 }
-static int l_font_h(int size) {
-  static int8_t h[3];
-  int i = size < 2 ? 0 : size < 5 ? 1 : 2;
-  if (!h[i]) h[i] = l_font_box(i == 0 ? &dt_font_smallb : i == 1 ? &dt_font_big : &dt_font_huge).h;
-  return h[i];
+
+static void l_glyph(int size, uint32_t c, l_glyph_t *g) {
+  g->bits = NULL; g->w = g->h = g->bpr = g->adv = 0; g->scale = 1;
+  const uint8_t *cj = l_cjk(c);
+  if (cj) { g->bits = cj; g->w = g->h = g->adv = 16; g->bpr = 2; g->scale = size < 3 ? 1 : 2; return; }
+  if (size == 5) {
+    int k = c >= '0' && c <= '9' ? (int)(c - '0') : c == '.' ? KP_PERIOD : c == '-' ? KP_MINUS : -1;
+    if (k >= 0) { g->bits = NUM_FONT_GET_DATA(k); g->w = 16; g->h = 22; g->bpr = 2; g->scale = 3; g->adv = 40; }
+    else if (c == ' ') g->adv = 24;
+    return;
+  }
+  if (c < 0x16 || c > 0x7E) return;
+  if (size < 2) {
+    const uint8_t *d = &x7x11b_bits[(c - 0x16) * 11];
+    g->bits = d; g->w = 8 - (d[0] & 7); g->h = 11; g->bpr = 1;
+  } else {
+    const uint8_t *d = &x11x14_bits[(c - 0x16) * 28];
+    g->bits = d; g->w = 14 - (d[1] & 7); g->h = 14; g->bpr = 2; g->scale = size < 3 ? 1 : 2;
+  }
+  g->adv = g->w * g->scale;
 }
-static int l_width_f(const dt_font_t *f, const char *s) {
-  int w = 0;
-  for (; !L_END(*s); s++) { const dt_glyph_t *g = l_glyph(f, (uint8_t)*s); if (g) w += g->adv; }
+
+// The size a string is drawn at: size 5 only when it has digits, '.', '-' and spaces
+static int l_size(int size, const char *s) {
+  if (size != 5) return size;
+  for (const char *p = s; !L_END(*p); ) {
+    uint32_t c = l_utf8(&p);
+    if (!((c >= '0' && c <= '9') || c == '.' || c == '-' || c == ' ')) return 4;
+  }
+  return 5;
+}
+// Width of a string at a size, and the height of its tallest glyph
+static int l_measure(int size, const char *s, int *h) {
+  int w = 0, maxh = 0;
+  for (const char *p = s; !L_END(*p); ) {
+    l_glyph_t g;
+    l_glyph(size, l_utf8(&p), &g);
+    w += g.adv;
+    if (g.bits && g.h * g.scale > maxh) maxh = g.h * g.scale;
+  }
+  if (h) *h = maxh;
   return w;
 }
+static int l_width(int size, const char *s) { return l_measure(l_size(size, s), s, NULL); }
+// Height of the letters at a size (the rows its text clears)
+static int l_font_h(int size) { return size < 2 ? 11 : size < 3 ? 14 : size < 5 ? 28 : 66; }
+
 #ifndef L_COUNT
 #define L_COUNT(n) do {} while (0)          // the simulator counts decoded pixels here
 #endif
-#define L_SWAP(v) ((uint16_t)(((v) >> 8) | ((v) << 8)))
-#define L_RLE_KEEP 16                         // run-length decoders kept between strips
 // Text at x (align: 0 left, 1 centre, 2 right), y = top of the letters
 DT_HOT static int l_text(int x, int y, int align, int size, pixel_t fg, pixel_t bg, const char *s) {
-  const dt_font_t *f = l_font(size, s);
-  l_box_t bx = l_font_box(f);
-  int w = l_width_f(f, s);
+  size = l_size(size, s);
+  int h, w = l_measure(size, s, &h);
   if (align == 1) x -= w / 2; else if (align == 2) x -= w;
   if (w <= 0) return 0;
   if (x < 0) x = 0;
   if (x >= L_W) return 0;
   if (x + w > L_W) w = L_W - x;
   if (w <= 0 || w > SPI_BUFFER_SIZE) return 0;
-  // 16 shades from the background to the text colour (kept for the last pair:
-  // most text on a screen shares its colours)
-  static pixel_t ramp[16], r_fg = 1, r_bg = 1;
-  if (fg != r_fg || bg != r_bg) {
-    uint16_t F = L_SWAP(fg), B = L_SWAP(bg);
-    for (int a = 0; a < 16; a++) {
-      int r = ((F >> 11) * a + (B >> 11) * (15 - a) + 7) / 15;
-      int g = (((F >> 5) & 63) * a + ((B >> 5) & 63) * (15 - a) + 7) / 15;
-      int b = ((F & 31) * a + (B & 31) * (15 - a) + 7) / 15;
-      ramp[a] = L_SWAP((uint16_t)(r << 11 | g << 5 | b));
-    }
-    r_fg = fg; r_bg = bg;
-  }
-  // Run-length fonts can't jump to a row: each character's decoder (byte,
-  // pixel) carries on from where the last strip stopped
-  uint16_t rle_i[L_RLE_KEEP], rle_pos[L_RLE_KEEP];
-  if (f->rle) for (int k = 0; k < L_RLE_KEEP; k++) rle_i[k] = rle_pos[k] = 0;
   int rows = SPI_BUFFER_SIZE / w;
-  for (int r0 = 0; r0 < bx.h; r0 += rows) {
-    int rh = bx.h - r0 < rows ? bx.h - r0 : rows;
+  for (int r0 = 0; r0 < h; r0 += rows) {
+    int rh = h - r0 < rows ? h - r0 : rows;
     pixel_t *buf = spi_buffer;
     for (int i = 0; i < w * rh; i++) buf[i] = bg;
-    int gx = 0, k = 0;
-    for (const char *p = s; !L_END(*p); p++, k++) {
-      const dt_glyph_t *g = l_glyph(f, (uint8_t)*p);
-      if (!g) continue;
-      // glyph rows that fall in this strip: strip row r is glyph row (bx.top + r0 + r - yo)
-      int gr0 = bx.top + r0 - g->yo, gr1 = gr0 + rh;
-      if (gr0 < 0) gr0 = 0;
-      if (gr1 > g->h) gr1 = g->h;
-      if (g->w && gr0 < gr1) {
-        const uint8_t *d = f->bits + g->off;
-        int ox = gx + g->xo, oy = g->yo - bx.top - r0, gw = g->w;
-        if (!f->rle) {
-          // 2 pixels a byte: start straight at the first row in the strip
-          for (int row = gr0; row < gr1; row++) {
-            if ((unsigned)(oy + row) >= (unsigned)rh) continue;
-            pixel_t *line = buf + (oy + row) * w + ox;
-            int pos = row * gw;
-            L_COUNT(gw);
-            for (int col = 0; col < gw; col++, pos++) {
-              int a = (pos & 1) ? (d[pos >> 1] & 15) : (d[pos >> 1] >> 4);
-              if (a && (unsigned)(ox + col) < (unsigned)w) line[col] = ramp[a];
-            }
-          }
-        } else {
-          // Runs: byte = shade << 4 | (length - 1). Walk them in order, keeping
-          // row and column as we go (the H's chip has no divide instruction)
-          bool keep = k < L_RLE_KEEP;
-          int i = keep ? rle_i[k] : 0, pos = keep ? rle_pos[k] : 0, end = gr1 * gw;
-          int row = pos / gw, col = pos - row * gw, si = -1, sp = 0;
-          pixel_t *line = buf + (oy + row) * w + ox;
-          while (pos < end) {
-            uint8_t v = d[i];
-            int a = v >> 4, n = (v & 15) + 1;
-            if (pos + n > end) { si = i; sp = pos; }   // runs on into the next strip: start there again
-            i++; pos += n;
-            L_COUNT(n);
-            while (n--) {
-              if (a && row >= gr0 && (unsigned)(ox + col) < (unsigned)w && (unsigned)(oy + row) < (unsigned)rh)
-                line[col] = ramp[a];
-              if (++col == gw) { col = 0; row++; line += w; }
-            }
-          }
-          if (keep) { rle_i[k] = si >= 0 ? si : i; rle_pos[k] = si >= 0 ? sp : pos; }
+    int gx = 0;
+    for (const char *p = s; !L_END(*p); ) {
+      l_glyph_t g;
+      l_glyph(size, l_utf8(&p), &g);
+      if (!g.bits) { gx += g.adv; continue; }
+      int gw = g.w * g.scale, gh = g.h * g.scale;
+      for (int r = 0; r < rh; r++) {
+        int sy = r0 + r;
+        if (sy >= gh) break;
+        const uint8_t *row = g.bits + (sy / g.scale) * g.bpr;
+        int cols = gw;
+        if (gx + cols > w) cols = w - gx;
+        if (cols <= 0) break;
+        L_COUNT(cols);
+        for (int c = 0; c < cols; c++) {
+          int gc = c / g.scale;
+          if (row[gc >> 3] & (0x80 >> (gc & 7))) buf[r * w + gx + c] = fg;
         }
       }
-      gx += g->adv;
+      gx += g.adv;
     }
     lcd_bulk(x, y + r0, w, rh);
   }
@@ -295,14 +284,13 @@ static bool l_live;
 // Text in a fixed-width field: the text, then the rest of the field cleared,
 // so a shorter new value leaves nothing of the old one behind
 static void l_textf(int x, int y, int align, int size, pixel_t fg, pixel_t bg, int fw, const char *s) {
-  int w = l_text(x, y, align, size, fg, bg, s), h = l_font_h(size);
+  int w = l_text(x, y, align, size, fg, bg, s), h = l_font_h(l_size(size, s));
   if (w >= fw) return;
   int x0 = align == 1 ? x - fw / 2 : align == 2 ? x - fw : x;
   int tx = align == 1 ? x - w / 2 : align == 2 ? x - w : x;
   if (tx > x0) l_fill(x0, y, tx - x0, h, bg);
   if (tx + w < x0 + fw) l_fill(tx + w, y, x0 + fw - tx - w, h, bg);
 }
-
 #ifndef ARG_F
 #define ARG_F(x) (x)
 #endif
@@ -320,7 +308,7 @@ static void l_battery(void) {
   if (v > 0) { p = (v - 3200) * 100 / 900; if (p < 0) p = 0; if (p > 100) p = 100; }
   if (l_live && p == l_bat_pct) return;      // after a sweep: redraw only when it changed
   l_bat_pct = p;
-  l_bat_w = p < 0 ? 0 : l_width_f(&dt_font_smallb, "100%");
+  l_bat_w = p < 0 ? 0 : l_width(1, "100%");
   if (p < 0) return;
   char b[6];
   plot_printf(b, sizeof b, "%d%c", p, '%');
@@ -331,7 +319,7 @@ static void l_title(const char *t, const char *right) {
   if (!l_live) {
     l_fill(0, 0, L_W, L_BAR_H, C_ACCENT);
     l_text(4, 4, 0, 1, C_BG, C_ACCENT, "DT");
-    l_text(24, 4, 0, 1, C_BG, C_ACCENT, t);
+    l_text(24, (unsigned char)*t >= 0xE0 ? 1 : 4, 0, 1, C_BG, C_ACCENT, t);   // Chinese: 16 px tall, top of the bar
   }
   l_battery();
   if (!l_live && right) l_text(L_W - 4 - (l_bat_w ? l_bat_w + 6 : 0), 4, 2, 1, C_BG, C_ACCENT, right);
@@ -782,7 +770,7 @@ static void l_check_screen(void) {
   uint8_t mode = !L.have ? 0 : !ok ? 1 : 2;          // the layout changes with these: draw it all
   if (mode != L.mode) l_live = false;
   L.mode = mode;
-  l_title("ANTENNA CHECK", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
+  l_title("天线检查", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
   if (!l_live) l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   float t_swr = 99, t_r = 0, t_x = 0;
   if (ok) dt_at_freq(target, &t_swr, &t_r, &t_x);
@@ -800,7 +788,7 @@ static void l_check_screen(void) {
     else l_fill(L_W - 74, 58, 70, 10, C_BG);
   }
   int y = 88;
-  if (!l_live) l_hline(y - 4, C_LINE);
+  l_hline(y - 4, C_LINE);   // also after a sweep: the big digits above paint over it
   if (ok) {
     plot_printf(b, sizeof b, "%.2f at %.3f", ARG_F(L.res.swr), ARG_F((float)L.res.f_dip / 1e6f));
     l_row(y, "BEST SWR", b, C_TEXT); y += 14;
@@ -849,7 +837,7 @@ static void l_check_screen(void) {
 
 static void l_tune_screen(void) {
   char b[32];
-  l_title("TUNE MODE", NULL);
+  l_title("调谐模式", NULL);
   if (!l_live) l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   if (L.tune_swr > 0 && L.tune_swr < 10.0f) {
     plot_printf(b, sizeof b, "%.2f", ARG_F(L.tune_swr));
@@ -859,7 +847,7 @@ static void l_tune_screen(void) {
   if (L.tune_best > 0) plot_printf(b, sizeof b, "best %.2f", ARG_F(L.tune_best));
   l_textf(L_W - 8, 32, 2, 1, C_MUTED, C_BG, 70, b);
   int y = 88;
-  if (!l_live) l_hline(y - 4, C_LINE);
+  l_hline(y - 4, C_LINE);   // also after a sweep: the big digits above paint over it
   l_text(8, y, 0, 1, C_MUTED, C_BG, "FREQUENCY (TAP TO TYPE)");
   l_fmt_mhz(b, sizeof b, L.tune_f);
   l_textf(8, y + 14, 0, 2, C_ACCENT, C_BG, L_W - 16, b); y += 44;
@@ -887,7 +875,7 @@ static void l_tune_screen(void) {
 #define L_CHART_W (L_W - L_CHART_X - 8)
 static void l_chart_screen(void) {
   char b[40];
-  l_title("SWR CHART", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
+  l_title("驻波比图", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
   int gx = L_CHART_X, gy = 50, gw = L_CHART_W, gh = 220, n = sweep_points;
   int16_t grid[4]; pixel_t gcol[4];
   for (int k = 1; k <= 4; k++) {                               // 1 to 4 : 1
@@ -962,7 +950,7 @@ static void l_smith_screen(void) {
   char b[40];
   int n = sweep_points;
   bool redraw = !l_live;
-  l_title("SMITH CHART", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
+  l_title("史密斯圆图", dt_band >= 0 ? dt_bands[dt_band].name : NULL);
   if (L.marker < 0) L.marker = 0;
   if (L.marker >= n) L.marker = n - 1;
   if (!L.have || n < 2) n = 0;
@@ -1043,7 +1031,7 @@ static void l_smith_screen(void) {
 
 static void l_hf_screen(void) {
   char b[24];
-  l_title("HF OVERVIEW", NULL);
+  l_title("短波总览", NULL);
   if (!l_live) l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   if (!L.hf_ok) {
     l_text(8, 30, 0, 2, C_WARN, C_BG, "No HF calibration");
@@ -1094,7 +1082,7 @@ static void l_hf_screen(void) {
 
 static void l_cable_screen(void) {
   char b[32];
-  l_title("CABLE CHECK", NULL);
+  l_title("线缆检测", NULL);
   l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   int ci = L_CFG_COAX % L_COAX_COUNT;
   bool feet = !(L_CFG_FLAGS & L_FLAG_METRES);
@@ -1129,7 +1117,7 @@ static void l_coax_screen(void) {
   char b[40];
   bool feet = !(L_CFG_FLAGS & L_FLAG_METRES);
   const char *u = feet ? "ft" : "m";
-  l_title("COAX TEST", NULL);
+  l_title("同轴测试", NULL);
   if (!l_live || L.cx_step) l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   else l_fill(0, 44, L_W, 62, C_BG);            // a jog step: only the length
   if (L.cx_step == 0) {
@@ -1195,7 +1183,7 @@ static void l_coax_screen(void) {
 
 static void l_cal_step_screen(void) {
   char b[40];
-  l_title("CALIBRATE", l_cal_ranges[L.cal_range].name);
+  l_title("校准", l_cal_ranges[L.cal_range].name);
   l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   plot_printf(b, sizeof b, "Step %d of 3", L.cal_step + 1);
   l_text(8, 26, 0, 1, C_MUTED, C_BG, b);
@@ -1222,7 +1210,7 @@ static void l_cal_step_screen(void) {
 }
 
 static void l_cal_done_screen(void) {
-  l_title("CALIBRATE", NULL);
+  l_title("校准", NULL);
   l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   if (L.cal_bad) {
     l_text(8, 30, 0, 3, C_WARN, C_BG, "Not saved");
@@ -1236,7 +1224,7 @@ static void l_cal_done_screen(void) {
 }
 
 static void l_about_screen(void) {
-  l_title("ABOUT", NULL);
+  l_title("关于", NULL);
   l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
   l_text(8, 28, 0, 3, C_ACCENT, C_BG, "DipStick");
   l_text(8, 62, 0, 2, C_ACCENT, C_BG, "Lite");
@@ -1253,7 +1241,7 @@ static void l_about_screen(void) {
 }
 
 static void l_keypad_screen(void) {
-  l_title(L.kp_target ? "ENTER TARGET" : "ENTER FREQUENCY", NULL);
+  l_title(L.kp_target ? "输入目标" : "输入频率", NULL);
   if (!l_live) {
     l_fill(0, L_BAR_H, L_W, L_KEYS_Y - L_BAR_H, C_BG);
     for (int i = 0; i < 12; i++) {
@@ -1272,10 +1260,10 @@ static void l_render(void) {
   l_live = !L.dirty;                     // only a sweep or a value change: no clear, no flash
   L.dirty = L.live = false;
   switch (L.view) {
-    case LV_MENU:      l_list("DIPSTICK LITE", LM_MAIN_N, l_menu_label, l_menu_value); l_keys(NULL, "UP", "DOWN", "OPEN"); break;
-    case LV_SETTINGS:  l_list("SETTINGS", LM_SET_N, l_set_label, l_set_value); l_keys("MENU", "UP", "DOWN", "OPEN"); break;
-    case LV_BANDS:     l_list("BANDS", DT_BAND_COUNT, l_band_label, l_band_value); l_keys("MENU", "UP", "DOWN", "OPEN"); break;
-    case LV_CAL_SETUP: l_list("CALIBRATE", L_CAL_PRESETS, l_cal_label, l_cal_value); l_keys("MENU", "UP", "DOWN", "START"); break;
+    case LV_MENU:      l_list("菜单", LM_MAIN_N, l_menu_label, l_menu_value); l_keys(NULL, "UP", "DOWN", "OPEN"); break;
+    case LV_SETTINGS:  l_list("设置", LM_SET_N, l_set_label, l_set_value); l_keys("MENU", "UP", "DOWN", "OPEN"); break;
+    case LV_BANDS:     l_list("频段", DT_BAND_COUNT, l_band_label, l_band_value); l_keys("MENU", "UP", "DOWN", "OPEN"); break;
+    case LV_CAL_SETUP: l_list("校准", L_CAL_PRESETS, l_cal_label, l_cal_value); l_keys("MENU", "UP", "DOWN", "START"); break;
     case LV_CHECK:     l_check_screen(); break;
     case LV_TUNE:      l_tune_screen(); break;
     case LV_CHART:     l_chart_screen(); break;

@@ -339,6 +339,10 @@ typedef uint16_t pixel_t;
 #define RGB565(r,g,b)  ( (((g)&0x1c)<<11) | (((b)&0xf8)<<5) | ((r)&0xf8) | (((g)&0xe0)>>5) )
 static pixel_t foreground_color, background_color;
 #include "lite_font6x10.h"
+#include "lite_font.h"
+// the number font glyph names (nanovna.h), for the size 5 digits
+#define NUM_FONT_GET_DATA(ch)   (&numfont16x22[(ch)*2*22])
+enum { KP_0 = 0, KP_1, KP_2, KP_3, KP_4, KP_5, KP_6, KP_7, KP_8, KP_9, KP_PERIOD, KP_MINUS };
 #define FONT_START_CHAR   0x16
 #define FONT_GET_HEIGHT     10
 #define FONT_GET_DATA(ch)   (&x6x10_bits[(ch-FONT_START_CHAR)*FONT_GET_HEIGHT])
@@ -373,7 +377,7 @@ void dt_at_freq(freq_t f, float *s, float *r, float *x);
 #define __DFU_SOFTWARE_MODE__
 static int dfu_entered;
 static void ui_enter_dfu(void) { dfu_entered++; }
-#include "../../vna_modules/dt_fonts.c"
+#include "../../vna_modules/dtl_cjk.c"
 static long l_decoded;            // pixels l_text decoded (see L_COUNT in dtl_ui.c)
 #define L_COUNT(n) (l_decoded += (n))
 static const char *sim_keys[4];   // the soft key labels as last drawn (see L_KEYS_HOOK in dtl_ui.c)
@@ -421,27 +425,30 @@ static void screen(const char *name) { lite_overflow = 0; L.dirty = true; l_rend
 // l_text decodes each character pixel about once, however many strips the
 // string takes (the old method decoded every character from its top in every strip)
 static void text_cost(const char *str, int size) {
-  const dt_font_t *f = l_font(size, str);
-  l_box_t bx = l_font_box(f);
-  int w = l_width_f(f, str);
+  size = l_size(size, str);
+  int h, w = l_measure(size, str, &h);
   if (w > L_W) w = L_W;
   long area = 0, old = 0, n = 0;
   int rows = SPI_BUFFER_SIZE / w;
-  for (const char *p = str; *p; p++) { const dt_glyph_t *g = l_glyph(f, (uint8_t)*p); if (g) { area += g->w * g->h; n++; } }
-  for (int r0 = 0; r0 < bx.h; r0 += rows) {
-    int rh = bx.h - r0 < rows ? bx.h - r0 : rows;
-    for (const char *p = str; *p; p++) {
-      const dt_glyph_t *g = l_glyph(f, (uint8_t)*p);
-      if (!g || !g->w) continue;
-      int gr0 = bx.top + r0 - g->yo, gr1 = gr0 + rh;
-      if (gr0 < 0) gr0 = 0;
-      if (gr1 > g->h) gr1 = g->h;
-      if (gr0 < gr1) old += gr1 * g->w;
+  for (const char *p = str; !L_END(*p); ) {
+    l_glyph_t g; l_glyph(size, l_utf8(&p), &g);
+    if (!g.bits) continue;
+    area += g.w * g.scale * g.h * g.scale; n++;
+  }
+  // what the old code decoded: every character from its top in every strip
+  for (int r0 = 0; r0 < h; r0 += rows) {
+    int rh = h - r0 < rows ? h - r0 : rows;
+    for (const char *p = str; !L_END(*p); ) {
+      l_glyph_t g; l_glyph(size, l_utf8(&p), &g);
+      if (!g.bits) continue;
+      int gr1 = r0 + rh;
+      if (gr1 > g.h * g.scale) gr1 = g.h * g.scale;
+      if (gr1 > 0) old += gr1 * g.w * g.scale;
     }
   }
   l_decoded = 0;
   l_text(0, 100, 0, size, C_TEXT, C_BG, str);
-  int strips = (bx.h + rows - 1) / rows;
+  int strips = (h + rows - 1) / rows;
   char m[128];
   snprintf(m, sizeof m, "\"%s\" size %d: %ld pixels decoded for %ld (was %ld, %d strips)", str, size, l_decoded, area, old, strips);
   expect(m, l_decoded <= area + 16 * n * strips && (strips < 2 || l_decoded < old));
@@ -742,9 +749,9 @@ int main(int argc, char **argv) {
   }
   // issue #97: the settings live under Settings, as on the H4
   for (int g = 0; g < 4 && L.view != LV_MENU; g++) long_push();
-  expect("main menu: the screens, Calibrate, then Settings", l_list_len() == LM_MAIN_N && !strcmp(l_menu_label(LM_MAIN_N - 1), "Settings") && LM_MAIN_N <= L_ROWS + 1);
+  expect("main menu: the screens, Calibrate, then Settings", l_list_len() == LM_MAIN_N && !strcmp(l_menu_label(LM_MAIN_N - 1), "设置") && LM_MAIN_N <= L_ROWS + 1);
   L.sel = LM_SET; push(); expect("Settings opens its own list", L.view == LV_SETTINGS && L.sel == 0 && l_list_len() == LM_SET_N);
-  expect("Settings lists Generator to About", !strcmp(l_set_label(0), "Generator") && !strcmp(l_set_label(LM_SET_N - 1), "About"));
+  expect("Settings lists Generator to About", !strcmp(l_set_label(0), "信号源") && !strcmp(l_set_label(LM_SET_N - 1), "关于"));
   long_push(); expect("long push in Settings: the main menu, on Settings", L.view == LV_MENU && L.sel == LM_SET);
   push(); keyl("MENU"); expect("MENU key in Settings: the main menu, on Settings", L.view == LV_MENU && L.sel == LM_SET);
   push(); L.sel = SX(LM_GEN); screen("menu_gen");
@@ -755,7 +762,7 @@ int main(int argc, char **argv) {
   push(); expect("second press enters firmware mode", dfu_entered == 1);
   // issue #20: the stock USB / SERIAL connection flag, which DipStick had no way to change
   L.sel = SX(LM_LINK); { int sv = config_saves; screen("menu_link");
-    expect("PC link shown as USB", !strcmp(l_menu_label(LM_LINK), "PC link") && !strcmp(l_menu_value(LM_LINK), "USB"));
+    expect("PC link shown as USB", !strcmp(l_menu_label(LM_LINK), "电脑连接") && !strcmp(l_menu_value(LM_LINK), "USB"));
     push(); expect("PC link -> serial port, console moved, saved", sim_serial == 1 && sim_console_resets == 1 && config_saves > sv && !strcmp(l_menu_value(LM_LINK), "serial port"));
     screen("menu_link_serial");
     push(); expect("PC link back to USB", sim_serial == 0 && !strcmp(l_menu_value(LM_LINK), "USB")); }
@@ -810,12 +817,11 @@ int main(int argc, char **argv) {
   printf("7. Battery in the title bar\n");
   {
     // room in the bar at 100 %: title, band (or range) name and battery must not touch
-    const dt_font_t *f = &dt_font_smallb;
-    int tight = 0, bw = l_width_f(f, "100%");
+    int tight = 0, bw = l_width(1, "100%");
     for (int b = 0; b < DT_BAND_COUNT; b++)
-      if (24 + l_width_f(f, "ANTENNA CHECK") + 4 > L_W - 4 - bw - 6 - l_width_f(f, dt_bands[b].name)) { tight++; printf("   too long: %s\n", dt_bands[b].name); }
+      if (24 + l_width(1, "天线检查") + 4 > L_W - 4 - bw - 6 - l_width(1, dt_bands[b].name)) { tight++; printf("   too long: %s\n", dt_bands[b].name); }
     for (int r = 0; r < L_CAL_PRESETS; r++)
-      if (24 + l_width_f(f, "CALIBRATE") + 4 > L_W - 4 - bw - 6 - l_width_f(f, l_cal_ranges[r].name)) tight++;
+      if (24 + l_width(1, "校准") + 4 > L_W - 4 - bw - 6 - l_width(1, l_cal_ranges[r].name)) tight++;
     expect("title, band name and battery fit side by side", tight == 0);
     sim_vbat = 3950; L.view = LV_MENU; L.sel = LM_CHECK; screen("menu_battery");
     expect("3.95 V shows 83%", l_bat_pct == 83 && l_bat_w == bw);

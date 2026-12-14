@@ -62,6 +62,14 @@ New in 0.16: MENU and BACK are the last key at the bottom right, ADS-B 978 and 1
 
 The chip has no room for both. SD card support on Lite means the `sd_list`, `sd_read` and `sd_delete` console commands and running a `config.ini` from a card at power-on. Lite's screens never use the card, so unless you use those, the Smith file loses you nothing. If your H has a card slot, take the card out for the Smith file. You can swap between the two files without losing calibrations.
 
+**中文界面（本仓库改动）：** This fork, [BA7OGJ/NanoVNA-DipStick-cn](../../), shows the
+Lite menus and titles in Chinese; the strings in English stay English. SD card
+support and the smooth fonts are left out to make room for the Chinese glyphs
+(about 22 KB of the 96 KB free), so there is one file, with no SD card commands
+and no `config.ini` at power-on. See [改动说明](doc/README-zh-CN.md) for the
+translated strings, the files changed, the build/flash script and the size
+figures.
+
 <img src="doc/dt-lite/smith-chart.png" width="240" alt="Smith Chart on DipStick Lite">
 
 **User manual:** [DipStick Lite User Manual (PDF)](doc/DipStick-Lite-User-Manual.pdf).
@@ -101,9 +109,11 @@ velocity factor. Handy for odd or home-made transmission lines.
   Test, calibration), the same as stock firmware on the H; the H4 version uses
   201. Tune Mode measures one frequency over and over.
 - **Features:** DipStick Lite is essentially feature-complete. The H's chip is
-  nearly full (about 6 KB of its 96 KB left), so from here Lite gets bug fixes
+  nearly full in the upstream build (about 6 KB of its 96 KB left), so from here Lite gets bug fixes
   and small tweaks. New features go to the H4 version first and come to Lite
-  only if they fit. The H4 still has room to grow.
+  only if they fit. The H4 still has room to grow. This fork's Chinese UI build
+  frees about 22 KB by leaving out SD card support and the smooth fonts (see
+  [改动说明](doc/README-zh-CN.md)).
 
 ## Other hardware: NanoVNA-F V2 (experimental)
 

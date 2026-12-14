@@ -1,5 +1,26 @@
 # Dude Tested firmware changelog
 
+## 本仓库改动：Lite 中文界面（基于 Lite 0.16，未发布）
+DipStick Lite（2.8" NanoVNA-H，STM32F072）的本地化改动，H4 版本不受影响。
+详细说明见 [doc/README-zh-CN.md](doc/README-zh-CN.md)。
+
+- **界面汉化**：标题栏、列表标题和菜单条目改为中文（天线检查、调谐模式、
+  驻波比图、史密斯圆图、短波总览、线缆检测、同轴测试、校准、设置、信号源、
+  屏幕、旋钮、开机、ITU 区域、电脑连接、触摸校准、固件、关于，以及输入目标/
+  输入频率）。专业缩写、单位和按键提示保留英文。
+- **新增中文字库**：`tools/cjkfont.py` 从 Noto Sans CJK SC 生成 16×16 点阵，
+  输出 `vna_modules/dtl_cjk.c/.h`。
+- **删除 SD 卡支持（Lite）**：`nanovna.h` 在 Lite 下固定关闭
+  `__USE_SD_CARD__`；`Makefile` 不再为 F072 编译 FatFs。SD 卡控制台命令和
+  开机 `config.ini` 随之不再提供，因此只有一个固件文件。
+- **删除平滑字体（Lite）**：不再编译 `dt_fonts.c`、`dt_gfx.c`、
+  `dt_screens.c`；`dtl_ui.c` 的文字层改用固件自带的点阵字体并支持 UTF-8、
+  换行和裁剪。
+- **新增编译脚本**：`tools/build_f072.sh`（`clean` / `smith` / `flash`）。
+- **修复**：扫描刷新时大号 SWR 数字的背景会擦掉分隔线；数字字距过宽会压到
+  右侧星级图标。
+- **测试**：Lite 模拟器同步更新（`tools/sim/lite_font.h`、`lite_golden.txt`）。
+
 ## DT-1.16 (4" NanoVNA-H4)
 - **MENU and BACK are always the last key, at the bottom right** (issue #100,
   asked for by mikepesh). The key that leaves a screen sat in five different

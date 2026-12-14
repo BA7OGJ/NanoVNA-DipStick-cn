@@ -159,8 +159,6 @@ CSRC = $(STARTUPSRC) \
        $(PLATFORMSRC) \
        $(BOARDSRC) \
        $(STREAMSSRC) \
-       FatFs/ff.c \
-       FatFs/ffunicode.c \
        fonts/numfont16x22.c \
        fonts/Font5x7.c \
        fonts/Font6x10.c \
@@ -169,6 +167,15 @@ CSRC = $(STARTUPSRC) \
        usbcfg.c \
        main.c common.c si5351.c tlv320aic3204.c dsp.c plot.c ui.c lcd.c data_storage.c hardware.c vna_math.c \
        vna_modules/dt_gfx.c vna_modules/dt_fonts.c vna_modules/dt_screens.c
+
+# DipStick Lite (F072) has no SD card (FatFs) and no smooth fonts: its text uses the stock fonts
+# and the Chinese glyphs in vna_modules/dtl_cjk.c. The H4 (F303) keeps all of them.
+ifeq ($(TARGET),F303)
+CSRC += FatFs/ff.c FatFs/ffunicode.c
+else
+CSRC := $(filter-out vna_modules/dt_gfx.c vna_modules/dt_fonts.c vna_modules/dt_screens.c,$(CSRC))
+CSRC += vna_modules/dtl_cjk.c
+endif
 
 # C++ sources that can be compiled in ARM or THUMB mode depending on the global
 # setting.

@@ -9,3 +9,10 @@ python
 TAGS
 .emacs-dirvars
 *png
+
+# tools scripts: kept even though the patterns above match them
+!tools/*.py
+!tools/build_f072.sh
+
+# Chinese UI screenshots for the Lite docs
+!doc/dt-lite/*-zh.png

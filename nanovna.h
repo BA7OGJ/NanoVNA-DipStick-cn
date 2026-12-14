@@ -112,10 +112,13 @@
 #define DT_LITE_VERSION "Lite 0.16"
 #define __DT_ONLY__
 #endif
-// Experimental Lite build (make TARGET=F072 SMITH=1): SD card support, which Lite's screens never
-// use, is left out, and the flash it frees holds a Smith chart screen.
-#if defined(__DT_LITE__) && defined(DT_LITE_SMITH)
+// DipStick Lite: SD card support, which Lite's screens never use, is left out. The flash it frees
+// holds the Chinese menu glyphs (vna_modules/dtl_cjk.c).
+#if defined(__DT_LITE__)
 #undef __USE_SD_CARD__
+#endif
+// Experimental Lite build (make TARGET=F072 SMITH=1): a Smith chart screen.
+#if defined(__DT_LITE__) && defined(DT_LITE_SMITH)
 #undef DT_LITE_VERSION
 #define DT_LITE_VERSION "Lite 0.16-smith"
 #endif
