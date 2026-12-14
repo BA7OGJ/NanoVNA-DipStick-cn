@@ -64,8 +64,9 @@ The chip has no room for both. SD card support on Lite means the `sd_list`, `sd_
 
 **中文界面（本仓库改动）：** This fork, [BA7OGJ/NanoVNA-DipStick-cn](../../), shows the
 Lite menus and titles in Chinese; the strings in English stay English. SD card
-support and the smooth fonts are left out to make room for the Chinese glyphs
-(about 22 KB of the 96 KB free), so there is one file, with no SD card commands
+support is left out to make room for the Chinese glyphs (about 14 KB of the
+96 KB free); English text keeps the original smooth fonts and the big SWR
+digits keep the stock number font. There is one file, with no SD card commands
 and no `config.ini` at power-on. See [改动说明](doc/README-zh-CN.md) for the
 translated strings, the files changed, the build/flash script and the size
 figures.
@@ -112,7 +113,7 @@ velocity factor. Handy for odd or home-made transmission lines.
   nearly full in the upstream build (about 6 KB of its 96 KB left), so from here Lite gets bug fixes
   and small tweaks. New features go to the H4 version first and come to Lite
   only if they fit. The H4 still has room to grow. This fork's Chinese UI build
-  frees about 22 KB by leaving out SD card support and the smooth fonts (see
+  frees about 14 KB by leaving out SD card support (see
   [改动说明](doc/README-zh-CN.md)).
 
 ## Other hardware: NanoVNA-F V2 (experimental)

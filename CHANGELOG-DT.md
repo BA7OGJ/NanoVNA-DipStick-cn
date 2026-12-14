@@ -13,15 +13,19 @@ DipStick Lite（2.8" NanoVNA-H，STM32F072）的本地化改动，H4 版本不�
 - **删除 SD 卡支持（Lite）**：`nanovna.h` 在 Lite 下固定关闭
   `__USE_SD_CARD__`；`Makefile` 不再为 F072 编译 FatFs。SD 卡控制台命令和
   开机 `config.ini` 随之不再提供，因此只有一个固件文件。
-- **删除平滑字体（Lite）**：不再编译 `dt_fonts.c`、`dt_gfx.c`、
-  `dt_screens.c`；`dtl_ui.c` 的文字层改用固件自带的点阵字体并支持 UTF-8、
-  换行和裁剪。
+- **字体方案（Lite）**：英文继续使用原版平滑字体（`dt_font_smallb`、
+  `dt_font_big`），中文使用 16×16 点阵；5 号大数字保留固件自带的
+  `numfont16x22`，不编入 70px 的 `dt_font_huge`。`dtl_ui.c` 的文字层支持
+  UTF-8、换行和裁剪。
+- **运算分摊**：扫描结果最多每 120 ms 分析和重绘一次；5 号大数字改为按
+  3×3 像素块绘制，去掉逐像素除法；电池宽度只计算一次。
 - **新增编译脚本**：`tools/build_f072.sh`（`clean` / `smith` / `debug` / `flash`）。
 - **USB 运行时日志**：`DT_DEBUG=1` 构建在 RAM 记录启动、界面切换、按键/触摸、
   每秒扫描结果和校准过程；USB 串口下 `dtlog` 回读、`dtlog on` 实时输出。
 - **修复**：扫描刷新时大号 SWR 数字的背景会擦掉分隔线；数字字距过宽会压到
   右侧星级图标。
-- **测试**：Lite 模拟器同步更新（`tools/sim/lite_font.h`、`lite_golden.txt`）。
+- **测试**：Lite 模拟器同步更新（`tools/sim/lite_font.h`、`lite_golden.txt`），
+  中文界面截图见 `doc/dt-lite/*-zh.png`。
 
 ## DT-1.16 (4" NanoVNA-H4)
 - **MENU and BACK are always the last key, at the bottom right** (issue #100,

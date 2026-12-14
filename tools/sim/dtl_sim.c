@@ -377,6 +377,7 @@ void dt_at_freq(freq_t f, float *s, float *r, float *x);
 #define __DFU_SOFTWARE_MODE__
 static int dfu_entered;
 static void ui_enter_dfu(void) { dfu_entered++; }
+#include "../../vna_modules/dt_fonts.c"
 #include "../../vna_modules/dtl_cjk.c"
 static long l_decoded;            // pixels l_text decoded (see L_COUNT in dtl_ui.c)
 #define L_COUNT(n) (l_decoded += (n))
@@ -426,24 +427,52 @@ static void screen(const char *name) { lite_overflow = 0; L.dirty = true; l_rend
 // string takes (the old method decoded every character from its top in every strip)
 static void text_cost(const char *str, int size) {
   size = l_size(size, str);
-  int h, w = l_measure(size, str, &h);
+  int w = l_width(size, str);
   if (w > L_W) w = L_W;
-  long area = 0, old = 0, n = 0;
   int rows = SPI_BUFFER_SIZE / w;
-  for (const char *p = str; !L_END(*p); ) {
-    l_glyph_t g; l_glyph(size, l_utf8(&p), &g);
-    if (!g.bits) continue;
-    area += g.w * g.scale * g.h * g.scale; n++;
-  }
-  // what the old code decoded: every character from its top in every strip
-  for (int r0 = 0; r0 < h; r0 += rows) {
-    int rh = h - r0 < rows ? h - r0 : rows;
+  long area = 0, old = 0, n = 0;
+  int h;
+  if (size == 5) {
+    h = 66;
     for (const char *p = str; !L_END(*p); ) {
-      l_glyph_t g; l_glyph(size, l_utf8(&p), &g);
-      if (!g.bits) continue;
-      int gr1 = r0 + rh;
-      if (gr1 > g.h * g.scale) gr1 = g.h * g.scale;
-      if (gr1 > 0) old += gr1 * g.w * g.scale;
+      uint32_t c = l_utf8(&p);
+      if (l_num_glyph(c) >= 0) { area += 48 * 66; n++; }
+    }
+    for (int r0 = 0; r0 < h; r0 += rows) {
+      int rh = h - r0 < rows ? h - r0 : rows;
+      for (const char *p = str; !L_END(*p); ) {
+        uint32_t c = l_utf8(&p);
+        if (l_num_glyph(c) < 0) continue;
+        int gr1 = r0 + rh; if (gr1 > 66) gr1 = 66;
+        old += gr1 * 48;
+      }
+    }
+  } else {
+    const dt_font_t *f = l_font(size);
+    l_box_t bx = l_font_box(f);
+    int cjk_top = bx.h >= 16 ? (bx.h - 16) / 2 : 0;
+    h = bx.h > cjk_top + 16 ? bx.h : cjk_top + 16;
+    for (const char *p = str; !L_END(*p); ) {
+      uint32_t c = l_utf8(&p);
+      if (l_cjk(c)) { area += 16 * 16; n++; continue; }
+      const dt_glyph_t *g = c <= 0xFF ? l_glyph(f, (uint8_t)c) : NULL;
+      if (g) { area += g->w * g->h; n++; }
+    }
+    for (int r0 = 0; r0 < h; r0 += rows) {
+      int rh = h - r0 < rows ? h - r0 : rows;
+      for (const char *p = str; !L_END(*p); ) {
+        uint32_t c = l_utf8(&p);
+        int yo, gh, gw;
+        if (l_cjk(c)) { yo = cjk_top; gh = gw = 16; }
+        else {
+          const dt_glyph_t *g = c <= 0xFF ? l_glyph(f, (uint8_t)c) : NULL;
+          if (!g || !g->w) continue;
+          yo = g->yo - bx.top; gh = g->h; gw = g->w;
+        }
+        int gr1 = r0 + rh - yo;
+        if (gr1 > gh) gr1 = gh;
+        if (gr1 > 0) old += gr1 * gw;
+      }
     }
   }
   l_decoded = 0;

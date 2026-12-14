@@ -147,27 +147,49 @@ static void l_touch_wait_up_or_cmd(void) {
 
 static void l_rotate(void) { lcd_set_rotation((L_CFG_FLAGS & L_FLAG_ROT_ALT) ? L_ROT_PORTRAIT_ALT : L_ROT_PORTRAIT); }
 
+#include "dt_fonts.h"
 #include "dtl_cjk.h"
 
 //------------------------------------------------------------------------------
-// Drawing helpers. Text uses the stock LCD bitmap fonts for ASCII and the 16 x 16
-// Chinese glyphs (dtl_cjk.c, made by tools/cjkfont.py). Size 1: the stock bold
-// 7 x 11 font; 2: the stock 11 x 14; 3 and 4: that font twice as big; 5: the stock
-// number font three times as big, digits only (other text falls back to size 4).
+// Drawing helpers. ASCII uses the H4's smooth fonts (Atkinson Hyperlegible, see
+// dt_fonts.h): small bold for size 1, big for 2 to 4. Chinese uses the 16 x 16
+// glyphs in dtl_cjk.c (made by tools/cjkfont.py). Size 5 stays the stock number
+// font, digits only, three times as big.
 // There's no screen buffer on the H, so each string is drawn on its own
 // background into the stock spi_buffer a few rows at a time and sent to the
 // screen: no extra RAM, and it paints its own background (no flicker).
 //------------------------------------------------------------------------------
 static void l_fill(int x, int y, int w, int h, pixel_t c) { background_color = c; lcd_fill(x, y, w, h); }
 
-extern const uint8_t x7x11b_bits[], x11x14_bits[];
-
 // A string ends at '\0' or '\n' (l_lines draws one line per '\n')
 #define L_END(c) ((c) == 0 || (c) == '\n')
 
-// One glyph: bits (rows of bpr bytes, MSB first), w x h pixels drawn scale times
-// each way, and how far the pen moves. bits NULL: nothing to draw
-typedef struct { const uint8_t *bits; uint8_t w, h, bpr, scale, adv; } l_glyph_t;
+static const dt_glyph_t *l_glyph(const dt_font_t *f, uint8_t ch) {
+  if (ch < f->first || ch > f->last) return NULL;
+  return &f->g[ch - f->first];
+}
+// The rows a font's printable characters use: y in l_text is the top of these
+typedef struct { int8_t top, h; } l_box_t;
+static l_box_t l_font_box(const dt_font_t *f) {
+  static const dt_font_t *cf[2];                 // worked out once per font
+  static l_box_t cb[2];
+  for (int i = 0; i < 2; i++) if (cf[i] == f) return cb[i];
+  int top = 127, bot = -127;
+  for (int ch = 0x21; ch <= 0x7e && ch <= f->last; ch++) {
+    const dt_glyph_t *g = l_glyph(f, ch);
+    if (!g || !g->w) continue;
+    if (g->yo < top) top = g->yo;
+    if (g->yo + g->h > bot) bot = g->yo + g->h;
+  }
+  l_box_t r = {(int8_t)top, (int8_t)(bot - top)};
+  for (int i = 0; i < 2; i++) if (!cf[i]) { cf[i] = f; cb[i] = r; break; }
+  return r;
+}
+static const dt_font_t *l_font(int size) { return size < 2 ? &dt_font_smallb : &dt_font_big; }
+static int l_font_h(int size) {
+  if (size >= 5) return 66;                       // the number font at scale 3
+  return l_font_box(l_font(size)).h;
+}
 
 // Next character of a UTF-8 string
 static uint32_t l_utf8(const char **p) {
@@ -179,7 +201,6 @@ static uint32_t l_utf8(const char **p) {
   *p = (const char *)s;
   return c;
 }
-
 static const uint8_t *l_cjk(uint32_t c) {
   int lo = 0, hi = DTL_CJK_COUNT - 1;
   if (c > 0xFFFF) return NULL;
@@ -190,28 +211,11 @@ static const uint8_t *l_cjk(uint32_t c) {
   }
   return NULL;
 }
-
-static void l_glyph(int size, uint32_t c, l_glyph_t *g) {
-  g->bits = NULL; g->w = g->h = g->bpr = g->adv = 0; g->scale = 1;
-  const uint8_t *cj = l_cjk(c);
-  if (cj) { g->bits = cj; g->w = g->h = g->adv = 16; g->bpr = 2; g->scale = size < 3 ? 1 : 2; return; }
-  if (size == 5) {
-    int k = c >= '0' && c <= '9' ? (int)(c - '0') : c == '.' ? KP_PERIOD : c == '-' ? KP_MINUS : -1;
-    if (k >= 0) { g->bits = NUM_FONT_GET_DATA(k); g->w = 16; g->h = 22; g->bpr = 2; g->scale = 3; g->adv = 40; }
-    else if (c == ' ') g->adv = 24;
-    return;
-  }
-  if (c < 0x16 || c > 0x7E) return;
-  if (size < 2) {
-    const uint8_t *d = &x7x11b_bits[(c - 0x16) * 11];
-    g->bits = d; g->w = 8 - (d[0] & 7); g->h = 11; g->bpr = 1;
-  } else {
-    const uint8_t *d = &x11x14_bits[(c - 0x16) * 28];
-    g->bits = d; g->w = 14 - (d[1] & 7); g->h = 14; g->bpr = 2; g->scale = size < 3 ? 1 : 2;
-  }
-  g->adv = g->w * g->scale;
+// The number font's glyph for a character, -1 for none
+static int l_num_glyph(uint32_t c) {
+  if (c >= '0' && c <= '9') return (int)(c - '0');
+  return c == '.' ? KP_PERIOD : c == '-' ? KP_MINUS : -1;
 }
-
 // The size a string is drawn at: size 5 only when it has digits, '.', '-' and spaces
 static int l_size(int size, const char *s) {
   if (size != 5) return size;
@@ -221,29 +225,30 @@ static int l_size(int size, const char *s) {
   }
   return 5;
 }
-// Width of a string at a size, and the height of its tallest glyph
-static int l_measure(int size, const char *s, int *h) {
-  int w = 0, maxh = 0;
+static bool l_has_cjk(const char *s) {
+  for (const char *p = s; !L_END(*p); ) if (l_cjk(l_utf8(&p))) return true;
+  return false;
+}
+static int l_width(int size, const char *s) {
+  int w = 0;
   for (const char *p = s; !L_END(*p); ) {
-    l_glyph_t g;
-    l_glyph(size, l_utf8(&p), &g);
-    w += g.adv;
-    if (g.bits && g.h * g.scale > maxh) maxh = g.h * g.scale;
+    uint32_t c = l_utf8(&p);
+    if (l_cjk(c)) { w += 16; continue; }
+    if (size == 5) { w += l_num_glyph(c) >= 0 ? 40 : c == ' ' ? 24 : 0; continue; }
+    const dt_glyph_t *g = c <= 0xFF ? l_glyph(l_font(size), (uint8_t)c) : NULL;
+    if (g) w += g->adv;
   }
-  if (h) *h = maxh;
   return w;
 }
-static int l_width(int size, const char *s) { return l_measure(l_size(size, s), s, NULL); }
-// Height of the letters at a size (the rows its text clears)
-static int l_font_h(int size) { return size < 2 ? 11 : size < 3 ? 14 : size < 5 ? 28 : 66; }
 
 #ifndef L_COUNT
 #define L_COUNT(n) do {} while (0)          // the simulator counts decoded pixels here
 #endif
+#define L_SWAP(v) ((uint16_t)(((v) >> 8) | ((v) << 8)))
 // Text at x (align: 0 left, 1 centre, 2 right), y = top of the letters
 DT_HOT static int l_text(int x, int y, int align, int size, pixel_t fg, pixel_t bg, const char *s) {
   size = l_size(size, s);
-  int h, w = l_measure(size, s, &h);
+  int w = l_width(size, s);
   if (align == 1) x -= w / 2; else if (align == 2) x -= w;
   if (w <= 0) return 0;
   if (x < 0) x = 0;
@@ -251,30 +256,106 @@ DT_HOT static int l_text(int x, int y, int align, int size, pixel_t fg, pixel_t 
   if (x + w > L_W) w = L_W - x;
   if (w <= 0 || w > SPI_BUFFER_SIZE) return 0;
   int rows = SPI_BUFFER_SIZE / w;
+  if (size == 5) {                                // the stock number font, three times as big
+    for (int r0 = 0; r0 < 66; r0 += rows) {
+      int rh = 66 - r0 < rows ? 66 - r0 : rows;
+      pixel_t *buf = spi_buffer;
+      for (int i = 0; i < w * rh; i++) buf[i] = bg;
+      int gx = 0;
+      for (const char *p = s; !L_END(*p); ) {
+        uint32_t c = l_utf8(&p);
+        int k = l_num_glyph(c);
+        if (k < 0) { gx += c == ' ' ? 24 : 0; continue; }
+        const uint8_t *bits = NUM_FONT_GET_DATA(k);
+        int cols = 48;
+        if (gx + cols > w) cols = w - gx;
+        if (cols <= 0) break;
+        // each glyph pixel becomes a 3 x 3 block: walk the rows, no divisions
+        for (int gy = 0; gy < 22; gy++) {
+          int sy0 = gy * 3;
+          for (int sub = 0; sub < 3; sub++) {
+            int sy = sy0 + sub;
+            if (sy < r0 || sy >= r0 + rh) continue;
+            L_COUNT(cols);
+            pixel_t *line = buf + (sy - r0) * w + gx;
+            for (int gc = 0; gc < 16; gc++) {
+              if (!(bits[gy * 2 + (gc >> 3)] & (0x80 >> (gc & 7)))) continue;
+              int xx = gc * 3;
+              if (xx < cols) line[xx] = fg;
+              if (xx + 1 < cols) line[xx + 1] = fg;
+              if (xx + 2 < cols) line[xx + 2] = fg;
+            }
+          }
+        }
+        gx += 40;
+      }
+      lcd_bulk(x, y + r0, w, rh);
+    }
+    return w;
+  }
+  const dt_font_t *f = l_font(size);
+  l_box_t bx = l_font_box(f);
+  int cjk_top = 0, h = bx.h;                       // ASCII keeps the font's own height
+  if (l_has_cjk(s)) {
+    cjk_top = bx.h >= 16 ? (bx.h - 16) / 2 : 0;    // centre the 16 px Chinese in the line
+    if (h < cjk_top + 16) h = cjk_top + 16;
+  }
+  // 16 shades from the background to the text colour (kept for the last pair:
+  // most text on a screen shares its colours)
+  static pixel_t ramp[16], r_fg = 1, r_bg = 1;
+  if (fg != r_fg || bg != r_bg) {
+    uint16_t F = L_SWAP(fg), B = L_SWAP(bg);
+    for (int a = 0; a < 16; a++) {
+      int r = ((F >> 11) * a + (B >> 11) * (15 - a) + 7) / 15;
+      int g = (((F >> 5) & 63) * a + ((B >> 5) & 63) * (15 - a) + 7) / 15;
+      int b = ((F & 31) * a + (B & 31) * (15 - a) + 7) / 15;
+      ramp[a] = L_SWAP((uint16_t)(r << 11 | g << 5 | b));
+    }
+    r_fg = fg; r_bg = bg;
+  }
   for (int r0 = 0; r0 < h; r0 += rows) {
     int rh = h - r0 < rows ? h - r0 : rows;
     pixel_t *buf = spi_buffer;
     for (int i = 0; i < w * rh; i++) buf[i] = bg;
     int gx = 0;
     for (const char *p = s; !L_END(*p); ) {
-      l_glyph_t g;
-      l_glyph(size, l_utf8(&p), &g);
-      if (!g.bits) { gx += g.adv; continue; }
-      int gw = g.w * g.scale, gh = g.h * g.scale;
-      for (int r = 0; r < rh; r++) {
-        int sy = r0 + r;
-        if (sy >= gh) break;
-        const uint8_t *row = g.bits + (sy / g.scale) * g.bpr;
-        int cols = gw;
-        if (gx + cols > w) cols = w - gx;
-        if (cols <= 0) break;
-        L_COUNT(cols);
-        for (int c = 0; c < cols; c++) {
-          int gc = c / g.scale;
-          if (row[gc >> 3] & (0x80 >> (gc & 7))) buf[r * w + gx + c] = fg;
+      uint32_t c = l_utf8(&p);
+      const uint8_t *cj = l_cjk(c);
+      if (cj) {                                   // 16 x 16, solid colour
+        for (int r = 0; r < rh; r++) {
+          int gy = r0 + r - cjk_top;
+          if (gy < 0 || gy >= 16) continue;
+          int cols = 16;
+          if (gx + cols > w) cols = w - gx;
+          if (cols <= 0) break;
+          L_COUNT(cols);
+          for (int cc = 0; cc < cols; cc++)
+            if (cj[gy * 2 + (cc >> 3)] & (0x80 >> (cc & 7))) buf[r * w + gx + cc] = fg;
+        }
+        gx += 16;
+        continue;
+      }
+      const dt_glyph_t *g = c <= 0xFF ? l_glyph(f, (uint8_t)c) : NULL;
+      if (!g) continue;
+      // glyph rows that fall in this strip: strip row r is glyph row (bx.top + r0 + r - yo)
+      int gr0 = bx.top + r0 - g->yo, gr1 = gr0 + rh;
+      if (gr0 < 0) gr0 = 0;
+      if (gr1 > g->h) gr1 = g->h;
+      if (g->w && gr0 < gr1) {
+        const uint8_t *d = f->bits + g->off;
+        int ox = gx + g->xo, oy = g->yo - bx.top - r0, gw = g->w;
+        for (int row = gr0; row < gr1; row++) {
+          if ((unsigned)(oy + row) >= (unsigned)rh) continue;
+          pixel_t *line = buf + (oy + row) * w + ox;
+          int pos = row * gw;
+          L_COUNT(gw);
+          for (int col = 0; col < gw; col++, pos++) {
+            int a = (pos & 1) ? (d[pos >> 1] & 15) : (d[pos >> 1] >> 4);
+            if (a && (unsigned)(ox + col) < (unsigned)w) line[col] = ramp[a];
+          }
         }
       }
-      gx += g.adv;
+      gx += g->adv;
     }
     lcd_bulk(x, y + r0, w, rh);
   }
@@ -320,7 +401,9 @@ static void l_battery(void) {
   if (v > 0) { p = (v - 3200) * 100 / 900; if (p < 0) p = 0; if (p > 100) p = 100; }
   if (l_live && p == l_bat_pct) return;      // after a sweep: redraw only when it changed
   l_bat_pct = p;
-  l_bat_w = p < 0 ? 0 : l_width(1, "100%");
+  static int bat_w100;
+  if (!bat_w100) bat_w100 = l_width(1, "100%");
+  l_bat_w = p < 0 ? 0 : bat_w100;
   if (p < 0) return;
   char b[6];
   plot_printf(b, sizeof b, "%d%c", p, '%');
@@ -1602,8 +1685,17 @@ static void dt_ui_input(void) {
 //------------------------------------------------------------------------------
 // Sweep results, start
 //------------------------------------------------------------------------------
+// The sweep thread can finish faster than the screen needs: analyse and redraw
+// at most this often, so the UI thread keeps time for touch and the jog.
+#define L_LIVE_MS 120
 bool dt_ui_draw(uint16_t redraw) {
   if (!L.active) return false;
+  if (redraw & REDRAW_PLOT) {
+    static systime_t l_last;
+    systime_t now = chVTGetSystemTimeX();
+    if (l_last && now - l_last < MS2ST(L_LIVE_MS)) redraw &= (uint16_t)~REDRAW_PLOT;  // this sweep waits
+    else l_last = now;
+  }
 #ifdef DT_DEBUG
   static systime_t dbg_last; static uint32_t dbg_sweeps; static bool dbg_log;
   if (redraw & REDRAW_PLOT) {

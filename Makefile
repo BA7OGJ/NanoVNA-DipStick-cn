@@ -173,7 +173,7 @@ CSRC = $(STARTUPSRC) \
 ifeq ($(TARGET),F303)
 CSRC += FatFs/ff.c FatFs/ffunicode.c
 else
-CSRC := $(filter-out vna_modules/dt_gfx.c vna_modules/dt_fonts.c vna_modules/dt_screens.c,$(CSRC))
+CSRC := $(filter-out vna_modules/dt_gfx.c vna_modules/dt_screens.c,$(CSRC))
 CSRC += vna_modules/dtl_cjk.c
 endif
 
