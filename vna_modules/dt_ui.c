@@ -10,6 +10,12 @@
  */
 #ifdef __DT_UI__
 #include "dt_screens.h"
+#if defined(STM32F303xC) && !defined(DT_V2)
+#define DT_CCM __attribute__((section(".ram4_clear")))
+#else
+#define DT_CCM
+#endif
+
 #ifndef DT_BANDS_ALL
 #define DT_BANDS_ALL DT_BAND_COUNT   // a build without the custom range (the ports define only DT_BAND_COUNT)
 #endif
@@ -107,7 +113,6 @@ A_TX,A_LANG,
 A_COUNT };
 #ifdef DT_S21
 _Static_assert(DTM_FILT_NOSIG == DT_FILT_NOSIG && DTM_FILT_NOTCH == DT_FILT_NOTCH, "filter enum contract");
-#endif
 #endif
 #ifdef DT_V2
 #define DT_VERSION "DT-1.17"      // the DipStick these ports were last brought up to; they show their own version
@@ -301,11 +306,6 @@ static char dt_cal_warn[64];                       // what dt_cal_start() found 
 #ifdef DT_H4_SOLT
 // DT-only H4 does not link the classic plot index. Reserve the last 404
 // bytes of the existing display arena while a reference is stored.
-#if defined(STM32F303xC) && !defined(DT_V2)
-#define DT_CCM __attribute__((section(".ram4_clear")))
-#else
-#define DT_CCM
-#endif
 static uint32_t DT_CCM dt_gfx_mem[(8020 + (sizeof(void *) - 4) * 2 * 150) / 4];
 #define DT_TX_REF_BYTES ((SWEEP_POINTS_MAX * sizeof(int16_t)+3)&~3u)
 static int16_t *dt_tx_reference(void){return (int16_t*)((uint8_t*)dt_gfx_mem+sizeof dt_gfx_mem-DT_TX_REF_BYTES);}
@@ -822,6 +822,9 @@ static void dt_build_model(void) {
     for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[i];
     M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
     M.items[A_COAXT].value = "Z0, VF";
+#ifdef DT_S21
+    M.items[A_LOSS].value=M.items[A_FILTER].value=M.items[A_CHOKE].value="PORT 2";
+#endif
 #ifdef DT_H4_SOLT
     M.items[A_TX].value = "S11 / S21";
     M.items[A_LANG].value = dt_lang?"Chinese":"English";
@@ -2185,7 +2188,13 @@ static int dt_s21_cal(int thru) {
   return dt_s21_slot(l, h, wl, wh, thru);
 }
 // 0 ready, 1 the band's calibration has no THRU step, 2 nothing calibrated covers the band
-static uint8_t dt_s21_need(void) { return dt_s21_cal(1) >= 0 ? 0 : dt_s21_cal(0) >= 0 ? 1 : 2; }
+static uint8_t dt_s21_need(void) {
+#ifdef DT_H4_SOLT
+  return dt_s21_cal(1)>=0?0:2; // any new calibration must collect all four standards
+#else
+  return dt_s21_cal(1)>=0?0:dt_s21_cal(0)>=0?1:2;
+#endif
+}
 
 // The live sweep of Loss / Gain for the band in use: the band as Antenna Check sweeps it, or
 // wide, as far as the calibration reaches. Without a THRU step the band is left as it is.
@@ -3397,7 +3406,11 @@ static void dt_touch(int lx, int ly) {
   // a calibration that was tapped through instead of measured was never made.
   if (U.view == V_CAL_STEP && y >= DT_CAL_ROWS_Y + U.cal_step * DT_CAL_ROW_H && y < DT_CAL_ROWS_Y + (U.cal_step + 1) * DT_CAL_ROW_H) {
     if (U.cal_busy) return;
-    if (U.cal_warn == 4) dt_cal_redo_open(); else dt_cal_measure();
+  #ifdef DT_H4_SOLT
+  if (U.cal_warn == 4) dt_cal_redo_open(); else dt_cal_measure();
+#else
+  if (U.cal_warn == 4 || U.cal_warn == 5) dt_cal_redo_open(); else dt_cal_measure();
+#endif
     return;
   }
 #endif

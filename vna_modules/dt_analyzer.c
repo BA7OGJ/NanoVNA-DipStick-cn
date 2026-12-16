@@ -521,7 +521,11 @@ int dt_s21_slot(freq_t lo, freq_t hi, freq_t wlo, freq_t whi, int need_thru) {
   for (int id = 0; id < SAVEAREA_MAX; id++) {
     const properties_t *p = get_properties(id);
     if (p == NULL || !(p->_cal_status & CALSTAT_APPLY)) continue;
-    if (need_thru && !(p->_cal_status & CALSTAT_ET)) continue;
+    if (need_thru && !(p->_cal_status & CALSTAT_ET)
+#ifdef DT_H4_SOLT
+        && (p->_cal_status&(CALSTAT_H4_SOLT|15))!=(CALSTAT_H4_SOLT|15)
+#endif
+    ) continue;
     if (p->_cal_frequency0 > lo || p->_cal_frequency1 < hi) continue;
     freq_t a = p->_cal_frequency0 > wlo ? p->_cal_frequency0 : wlo, b = p->_cal_frequency1 < whi ? p->_cal_frequency1 : whi;
     freq_t cover = b > a ? b - a : 0, span = p->_cal_frequency1 - p->_cal_frequency0;
