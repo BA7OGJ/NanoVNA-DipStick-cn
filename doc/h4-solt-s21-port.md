@@ -29,3 +29,13 @@ The shared interpolation selector is also tested for exact knots, both sides of 
 The record assembly and standard validity function is shared by the firmware and simulator, so duplicate-standard and THRU fault injection runs the same packing/validation implementation as physical acquisition (the ADC itself remains a simulator substitute).
 
 Blank H4 installations no longer auto-write the historical approximate SOL starter records; users perform a real four-standard calibration. Existing legacy slots and imported backups remain readable, and NanoVNA-H Lite keeps its original starter behavior.
+
+## DT-2.0 adaptation
+
+The feature branch is based directly on BA7OGJ main `fb1168511bde6890bc8dc201eab59d8d4196984e`, the merged DT-2.0 test5-derived baseline. It preserves the upstream dynamic calibration-slot selection, custom range and native Loss/Gain, Filter Check and Choke Check. New H4 calibrations remain four-standard SOLT; native PORT 2 screens accept complete packed records and continue reading legacy calibrated THRU records. The seven 10 KiB slots are unchanged.
+
+**Flash using the paired DT-2.0 DfuSe or HEX artifact, not a contiguous BIN.** Part A ends at or below 0x08023800; 0x08023800–0x08028000 is reserved for the original factory calibration; Part B starts at 0x08028000 and ends at or below 0x0802D800. DipStick calibration slots follow. Keep a full backup before migration or downgrade. The linker and tools/check_h4_parts.py verify these addresses and paired build markers; both firmware parts are required.
+
+H4-only compact font resources use four alpha levels, shared raster faces (target glyph metrics retained), compact Chinese glyph metadata and variable-length Chinese text encoding. Chinese bitmap pixels from the previous build are retained. This changes English raster appearance slightly and adds resampling work; hardware timing and on-device rendering have not been measured. H4 uses -Oz and LTO, with explicitly hot DSP paths retaining their optimization. Other targets keep original font data. On-screen English help is concise; long-form help remains in the other targets and source history. Untranslated strings fall back to English, including some longer notes; technical symbols and names are not forcibly translated.
+
+Validation: independent SOLT and S21 tests under normal/fast math; H4 focused sanitizer UI tests, including mandatory standards, S21 measurements, language and native PORT 2; split ARM build and DFU/HEX verification; legacy-target golden and storage regression matrix. No physical RF accuracy or flash-on-device certification is implied.
