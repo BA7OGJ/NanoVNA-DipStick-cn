@@ -631,7 +631,7 @@ static void l_hf_zoom(void) {
 // same as the OPEN step did means one of the two was the wrong part.
 // Every warning can be ignored, so no unit is ever locked out of a range.
 static uint8_t l_cal_check(uint8_t step) {
-  int n = sweep_points, v_load = 0, v_open = 0, v_short = 0, v_openload = 0;
+  int n = sweep_points, v_load = 0, v_open = 0, v_short = 0, v_openload = 0, v_es = 0;
   if (step == 0) return 0;
   for (int i = 0; i < n; i++) {
     const float *o = cal_data[CAL_OPEN][i], *s = cal_data[CAL_SHORT][i], *l = cal_data[CAL_LOAD][i];
@@ -654,6 +654,11 @@ static uint8_t l_cal_check(uint8_t step) {
         }
       }
       else if (dshort < 0.0625f * span2) v_short++;
+      // |ES| = |o' + s'| / |o' - s'| with the LOAD taken off: under 1 on any real bridge, huge
+      // when the same part was on PORT 1 at the OPEN and SHORT steps (see dt_ui.c)
+      float op0 = o[0] - l[0], op1 = o[1] - l[1], sp0 = s[0] - l[0], sp1 = s[1] - l[1];
+      if ((op0 + sp0) * (op0 + sp0) + (op1 + sp1) * (op1 + sp1) >
+          (op0 - sp0) * (op0 - sp0) + (op1 - sp1) * (op1 - sp1)) v_es++;
     }
   }
   int half = n / 2;
@@ -662,6 +667,7 @@ static uint8_t l_cal_check(uint8_t step) {
   if (v_load > half) return 3;
   if (v_open > half) return 1;
   if (v_short > half) return 2;
+  if (step == 2 && v_es > half) return 5;            // OPEN and SHORT read alike: no IGNORE
   return 0;
 }
 
@@ -1297,14 +1303,16 @@ static void l_cal_step_screen(void) {
   }
   if (L.cal_warn) {
     static const char *const looks[5] = {"", "an OPEN", "a SHORT", "a LOAD", "a LOAD"};
-    if (L.cal_warn == 4) {
+    if (L.cal_warn == 5) {
+      l_lines(8, 232, 1, C_WARN, 12, "OPEN and SHORT read alike:\nredo OPEN.");
+    } else if (L.cal_warn == 4) {
       l_lines(8, 232, 1, C_WARN, 12, L.cal_step == 2 ? "OPEN and LOAD read alike:\nredo OPEN." : "The OPEN step read a LOAD:\nredo OPEN.");
     } else {
       plot_printf(b, sizeof b, "That reads like %s.", looks[L.cal_warn]);
       l_text(8, 232, 0, 1, C_WARN, C_BG, b);
       l_text(8, 244, 0, 1, C_WARN, C_BG, "Check the part.");
     }
-    l_keys("BACK", "IGNORE", NULL, L.cal_warn == 4 ? "REDO" : "MEASURE");
+    l_keys("BACK", L.cal_warn == 5 ? NULL : "IGNORE", NULL, L.cal_warn >= 4 ? "REDO" : "MEASURE");
   } else l_keys("BACK", NULL, NULL, "MEASURE");
 }
 
@@ -1470,7 +1478,7 @@ static void l_select(void) {
     case LV_BANDS: l_open_band(L.sel); l_go(LV_CHECK, 0); break;
     case LV_CAL_SETUP: l_cal_begin(L.sel); break;
     case LV_CAL_STEP:
-      if (L.cal_warn == 4) { L.cal_step = 0; L.cal_warn = 0; L.dirty = true; }
+      if (L.cal_warn >= 4) { L.cal_step = 0; L.cal_warn = 0; L.dirty = true; }
       else l_cal_measure();
       break;
     case LV_CAL_DONE: l_open_check(); break;
@@ -1580,7 +1588,7 @@ static void l_key(int k) {
       break;
     case LV_CAL_STEP:
       if (k == 0) l_back();
-      if (k == 1 && L.cal_warn) l_cal_advance();
+      if (k == 1 && L.cal_warn && L.cal_warn != 5) l_cal_advance();
       if (k == 3) l_select();
       break;
     case LV_CAL_DONE:                               // MENU, REDO, -, CHECK
@@ -1690,7 +1698,13 @@ static void dt_ui_input(void) {
 #define L_LIVE_MS 120
 bool dt_ui_draw(uint16_t redraw) {
   if (!L.active) return false;
-  if (redraw & REDRAW_PLOT) {
+  if ((redraw & REDRAW_PLOT) && !dt_sweep_fresh) {
+    // What is swept changed (update_frequencies() asks for REDRAW_PLOT too) and no sweep of
+    // it has completed: measured[] still holds the old one, so show nothing until it has
+    L.have = false;
+    L.dirty = true;
+  } else if (redraw & REDRAW_PLOT) {
+    dt_sweep_fresh = false;
     static systime_t l_last;
     systime_t now = chVTGetSystemTimeX();
     if (l_last && now - l_last < MS2ST(L_LIVE_MS)) redraw &= (uint16_t)~REDRAW_PLOT;  // this sweep waits
