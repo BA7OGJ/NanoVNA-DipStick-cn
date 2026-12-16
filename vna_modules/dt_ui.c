@@ -677,6 +677,28 @@ static const char *const dt_adv_notes[] = {
 _Static_assert(sizeof dt_adv_notes / sizeof dt_adv_notes[0] == A_COUNT, "one note per Advanced entry");
 
 // Help pages: '#' starts a heading line, '\n' a new paragraph
+#ifdef DT_H4_SOLT
+static const char *dt_help_text(uint8_t view) {
+  switch(view) {
+    case V_ADV: return "#ADVANCED\nSmith and R + jX: impedance. Coax Test: Z0 and VF. Loss / Gain, Filter and Choke: PORT 2. Complete SOLT first.";
+    case V_MENU: return "#GETTING AROUND\nRoll to select, push to open, hold to go back. Tap rows, keys or ? for help.\n#FIRST TIME\nCalibrate with OPEN, SHORT, LOAD, THRU before measuring.";
+    case V_CHECK: return "#ANTENNA CHECK\nTARGET shows SWR at your frequency; BEST SWR is the sweep minimum.\n#TARGET AND MODE\nPush or tap MODE to change mode; roll or tap TARGET to set frequency. RESET restores it.\n#TRIMMING\nDip below target: shorten antenna; above target: lengthen. BAND selects a band; SAVE stores the curve.";
+    case V_MULTI: return "#MULTI-BAND SCAN\nBest SWR and frequency per band. GROUP selects HF, VHF/UHF, LoRa or other services. Select a result to check it.";
+    case V_COAXT: return "#COAX TEST\nMeasure far end open, then shorted. Z0 = square root of (Z open x Z short). Enter real length for VF. Needs calibrated HF, and VHF/UHF for short cables. USE VF saves the custom VF.";
+    case V_TUNE: return "#TUNE MODE\nLive SWR at one frequency. FREQ or tap to enter it. Jog or -/+ changes by STEP. White line is the best SWR since entry.";
+    case V_CABLE: return "#CABLE CHECK\nPORT 1, far end open. Choose COAX or CUSTOM VF, then MEASURE. Length depends on VF. TABLE shows one-way loss per band. A SHORT gives distance to the fault.";
+    case V_FILTER: return "#FILTER CHECK\nSelect band. Connect filter between calibrated ports, then MEASURE. Shows type, loss, 3 dB edges and response at half, twice and three times the frequency. CHART shows the curve.";
+    case V_CHOKE: return "#CHOKE CHECK\nConnect the two ends of the coax SHIELD to the center pins of PORT 1 and PORT 2. For two-wire chokes join both wires at each end. More attenuation is better. Select band for its curve.";
+    case V_CHART:
+      if(U.chart==DT_CHART_LOSS)return "#LOSS / GAIN\nS21 in dB, positive is gain. Jog or tap marker. BAND shows the band; WIDE extends from one third to three times its frequency. FILTER analyzes the curve. Complete SOLT.";
+      return "#CHARTS\nSWR, Smith, R + jX. Roll or tap marker; push or CHART changes chart. Arrows step bands. Inside green Smith circle: SWR below 2.";
+    case V_SAVED: return "#SAVED RESULTS\nSelect a saved Antenna Check result to compare against live data.";
+    case V_CUSTOM: return "#CUSTOM RANGE\nSet Start and End, then Use this range. Calibrate its whole range, or choose Everything for rough coverage. Range survives power off. Arrows step to neighboring bands.";
+    case V_SETTINGS: return "#SETTINGS\n75 ohm reference is for TV coax; use normal 50 ohm LOAD for SOLT. ITU selects band plan. Use stylus for touch calibration. SD backup stores all calibrations.";
+    default:return NULL;
+  }
+}
+#else
 static const char *dt_help_text(uint8_t view) {
   switch (view) {
   case V_ADV:      return "#ADVANCED\nThe screens here go further than SWR: the Smith chart and R + jX across the band, each with a marker, and Coax Test for a cable's impedance.\n"
@@ -754,6 +776,8 @@ static const char *dt_help_text(uint8_t view) {
   }
   return NULL;
 }
+
+#endif
 
 static void dt_build_model(void) {
   memset(&M, 0, sizeof M);
