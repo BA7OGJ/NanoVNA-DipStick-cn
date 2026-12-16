@@ -48,10 +48,6 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #include "../../vna_modules/dt_h4_solt_store.h"
 #define CALSTAT_H4_SOLT DT_H4_SOLT_FLAG
 #define CALSTAT_ENHANCED_RESPONSE 0x400
-#define CALSTAT_OPEN 2
-#define CALSTAT_SHORT 4
-#define CALSTAT_LOAD 1
-#define CALSTAT_THRU 8
 static float electrical_delayS21;
 static bool sim_fresh,sim_bad_thru,sim_bad_short,sim_bad_load,sim_run=true;
 static unsigned sim_avg=1;
@@ -521,11 +517,8 @@ static void check_key_labels(void) {
   }
 }
 static void loop_once(void) {           // one pass of the firmware's main loop
-#ifdef DT_H4_SOLT
-  if(!sim_run){sim_now+=300;return;}
-#endif
   #ifdef DT_H4_SOLT
-  if(sim_run){sim_sweep();dt_ui_draw(REDRAW_PLOT);}else dt_ui_draw(0);
+  if(sim_run){sim_sweep();dt_sweep_fresh=true;dt_ui_draw(REDRAW_PLOT);}else dt_ui_draw(0);
   #else
   sim_sweep();
   dt_sweep_fresh = true;                 // main.c: the sweep completed
