@@ -16,5 +16,8 @@ run chprintf
 # Generator band tables: the H4's (F303) and the H/Lite's
 run si5351 -DNANOVNA_F303 -Itools/sim/stub -I. -Ivna_modules
 run si5351 -Itools/sim/stub -I. -Ivna_modules
+run h4_solt -std=c11
+run h4_transmission -std=c11
+run h4_solt_storage -std=c11
 python3 tools/check_argf.py
 python3 tools/check_argf.py SMITH=1

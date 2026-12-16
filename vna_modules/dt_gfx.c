@@ -4,6 +4,10 @@
  */
 #include <string.h>
 #include "dt_gfx.h"
+#ifdef DT_H4_SOLT
+#include "dt_i18n.h"
+#include "dt_fonts_zh.h"
+#endif
 
 #define DT_MAX_PRIMS   150
 #define DT_MAX_POINTS  1200                     // Smith chart: grid circles plus a 101-point trace
@@ -159,6 +163,9 @@ static const dt_glyph_t *glyph(const dt_font_t *f, uint8_t ch) {
 static int text_width_px(const dt_font_t *f, const char *s) {
   int w = 0;
   for (; *s; s++) {
+#ifdef DT_H4_SOLT
+    unsigned i=dt_zh_index(s);if(i<DT_ZH_CHARS){w+=dt_zadv(&dt_zf_16.g[i]);s+=dt_zh_bytes(s)-1;continue;}
+#endif
     const dt_glyph_t *g = glyph(f, (uint8_t)*s);
     if (g) w += g->adv;
   }
@@ -167,11 +174,17 @@ static int text_width_px(const dt_font_t *f, const char *s) {
 
 // In layout pixels, rounded up, so anything laid out beside the text clears it
 int dt_text_width(const dt_font_t *f, const char *s) {
+ #ifdef DT_H4_SOLT
+  s=dt_tr(s);
+#endif
   return (text_width_px(f, s) * 2 + DT_SCALE2 - 1) / DT_SCALE2;
 }
 
 void dt_text(int x, int y, const dt_font_t *f, dt_color_t c, int align, const char *s) {
   if (!s || !*s) return;
+#ifdef DT_H4_SOLT
+  s=dt_tr(s);
+#endif
   int w = text_width_px(f, s);
   x = DT_PX(x);
   if (align == DT_CENTER) x -= w / 2;
@@ -234,6 +247,49 @@ static void draw_glyph(int gx, int gy, const dt_font_t *f, const dt_glyph_t *g, 
   if (r0 < 0) r0 = 0;
   if (r1 > h) r1 = h;
   if (r0 >= r1) return;
+#ifdef DT_H4_SOLT
+  if(f->rle==3){
+    uint8_t ch=(uint8_t)(f->first+(g-f->g));
+    const dt_font_t *src=f==&dt_font_small?&dt_font_body:&dt_font_big;
+    const dt_glyph_t *sg=glyph(src,ch);
+    if(!sg||!sg->w||!sg->h){src=&dt_font_body;sg=glyph(src,ch);}
+    if(!sg||!sg->w||!sg->h)return;
+    // The base faces are at most 260 pixels per glyph. Expand only this glyph.
+    uint8_t pix[260];unsigned count=sg->w*sg->h;
+    if(count>sizeof pix)return;
+    const uint8_t *d=src->bits+(sg->off&0x7fff);
+    if(sg->off&0x8000){unsigned pos=0;while(pos<count){unsigned v=*d++,n=(v&63)+1,a=(v>>6)*5;while(n--&&pos<count)pix[pos++]=a;}}
+    else for(unsigned i=0;i<count;i++)pix[i]=((d[i>>2]>>(6-2*(i&3)))&3)*5;
+    // Average the source area for smaller faces; nearest source pixel when enlarging.
+    for(int r=r0;r<r1;r++){
+      unsigned y0=(unsigned)r*sg->h/h,y1=((unsigned)(r+1)*sg->h+h-1)/h;
+      for(int c0=0;c0<w;c0++){
+        unsigned x0=(unsigned)c0*sg->w/w,x1=((unsigned)(c0+1)*sg->w+w-1)/w;
+        unsigned sum=0,n=0;
+        for(unsigned yy=y0;yy<y1;yy++)for(unsigned xx=x0;xx<x1;xx++){sum+=pix[yy*sg->w+xx];n++;}
+        if(sum)blend(gx+c0,gy+r,c,(sum+n/2)/n);
+      }
+    }
+    return;
+  }
+  if(f->rle==2){
+    const uint8_t *d=f->bits+(g->off&0x7fff);
+    if(!(g->off&0x8000)){
+      for(int r=r0;r<r1;r++)for(int col=0;col<w;col++){
+        unsigned i=r*w+col,a=(d[i>>2]>>(6-2*(i&3)))&3;
+        if(a)blend(gx+col,gy+r,c,a*5);
+      }
+    }else{
+      int pos=0,end=r1*w,start=r0*w;
+      while(pos<end){unsigned v=*d++,a=(v>>6)*5,n=(v&63)+1;
+        if(a&&pos+(int)n>start)for(int i=pos>start?pos:start;i<end&&i<pos+(int)n;i++)
+          blend(gx+i%w,gy+i/w,c,a);
+        pos+=n;
+      }
+    }
+    return;
+  }
+#endif
   const uint8_t *d = f->bits + g->off;
   if (!f->rle) {
     for (int r = r0; r < r1; r++)
@@ -263,6 +319,18 @@ static void draw_glyph(int gx, int gy, const dt_font_t *f, const dt_glyph_t *g, 
 static void draw_text(const dt_prim_t *p) {
   int x = p->x;
   for (const char *s = p->u.t.s; *s; s++) {
+#ifdef DT_H4_SOLT
+    unsigned i=dt_zh_index(s);
+    if(i<DT_ZH_CHARS){
+      const dt_zglyph_t *z=&dt_zf_16.g[i];
+      unsigned zw=(z->wh>>4)+1,zh=(z->wh&15)+1,off=z->off_adv&0x7fff;
+      int gy=p->y+((int)p->u.t.f->height-(int)zh)/2,gx=x+(z->xy>>4);
+      unsigned k=0;
+      for(unsigned r=0;r<zh;r++)for(unsigned c=0;c<zw;c++,k++)
+        if(dt_zf_16.bits[off+k/8]&(0x80u>>(k&7)))put(gx+c,gy+r,p->c);
+      x+=dt_zadv(z);s+=dt_zh_bytes(s)-1;continue;
+    }
+#endif
     const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*s);
     if (!g) continue;
     draw_glyph(x + g->xo, p->y + g->yo, p->u.t.f, g, p->c);

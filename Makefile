@@ -20,7 +20,7 @@ ifeq ($(USE_OPT),)
 # calibration slot 0 (a seller's factory calibration): flashing erases every page the image
 # touches, so a bigger image erases that calibration before DipStick can import it. The
 # linker script stops the build if it grows past that.
-USE_OPT = -Os -ggdb -fomit-frame-pointer --specs=nano.specs -fstack-usage -std=c11
+USE_OPT = $(if $(filter F303,$(TARGET)),-Oz,-Os) -ggdb -fomit-frame-pointer --specs=nano.specs -fstack-usage -std=c11
 #USE_OPT+=-fstack-protector-strong
 endif
 # additional options, use math optimisations
@@ -52,7 +52,11 @@ endif
 
 # Enable this if you want link time optimizations (LTO)
 ifeq ($(USE_LTO),)
-  USE_LTO = no
+  ifeq ($(TARGET),F303)
+    USE_LTO = yes
+  else
+    USE_LTO = no
+  endif
 endif
 
 # If enabled, this option allows to compile the application in THUMB mode.
@@ -171,7 +175,7 @@ CSRC = $(STARTUPSRC) \
 # DipStick Lite (F072) has no SD card (FatFs) and no smooth fonts: its text uses the stock fonts
 # and the Chinese glyphs in vna_modules/dtl_cjk.c. The H4 (F303) keeps all of them.
 ifeq ($(TARGET),F303)
-CSRC += FatFs/ff.c FatFs/ffunicode.c
+CSRC += FatFs/ff.c FatFs/ffunicode.c vna_modules/dt_i18n.c vna_modules/dt_fonts_zh.c
 else
 CSRC := $(filter-out vna_modules/dt_gfx.c vna_modules/dt_screens.c,$(CSRC))
 CSRC += vna_modules/dtl_cjk.c
@@ -262,7 +266,7 @@ CPPWARN = -Wall -Wextra -Wundef
 
 # List all user C define here, like -D_DEBUG=1
 ifeq ($(TARGET),F303)
- UDEFS = -DARM_MATH_CM4 -DVERSION=\"$(VERSION)\" -DNANOVNA_F303
+ UDEFS = -DARM_MATH_CM4 -DVERSION=\"$(VERSION)\" -DNANOVNA_F303 -DDT_H4_SOLT
 else
  UDEFS = -DARM_MATH_CM0 -DVERSION=\"$(VERSION)\" 
 endif
@@ -313,7 +317,11 @@ include $(RULESPATH)/rules.mk
 # These files stay at -O2 (signal processing, fast maths); the rest is -Os.
 # (lcd.c at -O2 costs 1.6 KB for DMA set-up code: not worth it)
 DT_HOT_SRC = dsp vna_math
-$(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Os,-O2,$(OPT))
+$(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Oz,-O2,$(subst -Os,-O2,$(OPT)))
+ifeq ($(TARGET),F303)
+# Keep explicit linker-selected font sections and the build markers visible to the linker.
+$(OBJDIR)/dt_fonts.o: OPT += -fno-lto
+endif
 
 ifeq ($(TARGET),F303)
 # The H4's two parts in one DfuSe file: dfu-util erases and writes only the pages each part
