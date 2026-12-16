@@ -210,7 +210,7 @@ static void highlight(int y, int h, dt_color_t bar) {
 // Wrap encoded CJK strings on glyph boundaries, not byte boundaries.
 static int zh_wrap(int x,int y,int w,const dt_font_t *f,dt_color_t c,const char *s,int line_h,int draw){
   int n=0;char line[64];
-  while(*s){unsigned k=0;while(s[k]&&k<61){unsigned step=dt_zh_index(s+k)<DT_ZH_CHARS?2:1;
+  while(*s){unsigned k=0;while(s[k]&&k<61){unsigned step=dt_zh_index(s+k)<DT_ZH_CHARS?dt_zh_bytes(s+k):1;
     memcpy(line,s,k+step);line[k+step]=0;
     if(k&&dt_text_width(f,line)>w)break;
     k+=step;

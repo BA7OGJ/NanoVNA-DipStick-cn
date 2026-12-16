@@ -164,7 +164,7 @@ static int text_width_px(const dt_font_t *f, const char *s) {
   int w = 0;
   for (; *s; s++) {
 #ifdef DT_H4_SOLT
-    unsigned i=dt_zh_index(s);if(i<DT_ZH_CHARS){w+=dt_zf_16.g[i].adv;s++;continue;}
+    unsigned i=dt_zh_index(s);if(i<DT_ZH_CHARS){w+=dt_zf_16.g[i].adv;s+=dt_zh_bytes(s)-1;continue;}
 #endif
     const dt_glyph_t *g = glyph(f, (uint8_t)*s);
     if (g) w += g->adv;
@@ -303,7 +303,7 @@ static void draw_text(const dt_prim_t *p) {
       unsigned k=0;
       for(unsigned r=0;r<z->h;r++)for(unsigned c=0;c<z->w;c++,k++)
         if(dt_zf_16.bits[z->off+k/8]&(0x80u>>(k&7)))put(gx+c,gy+r,p->c);
-      x+=z->adv;s++;continue;
+      x+=z->adv;s+=dt_zh_bytes(s)-1;continue;
     }
 #endif
     const dt_glyph_t *g = glyph(p->u.t.f, (uint8_t)*s);
