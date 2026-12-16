@@ -44,6 +44,23 @@ enum { TRC_LOGMAG = 0, TRC_SMITH = 3, TRC_SWR = 6, TRC_R = 9, TRC_X = 10 };
 #define MEASURE_DT_ANALYZER 7
 #define MEASURE_UPD_SWEEP 1
 #define CALSTAT_APPLY 0x100
+#ifdef DT_H4_SOLT
+#include "../../vna_modules/dt_h4_solt_store.h"
+#define CALSTAT_H4_SOLT DT_H4_SOLT_FLAG
+#define CALSTAT_ENHANCED_RESPONSE 0x400
+#define CALSTAT_OPEN 2
+#define CALSTAT_SHORT 4
+#define CALSTAT_LOAD 1
+#define CALSTAT_THRU 8
+static float electrical_delayS21;
+static bool sim_fresh,sim_bad_thru,sim_bad_short,sim_bad_load,sim_run=true;
+static unsigned sim_avg=1;
+static double sim_s21_gain=1;
+static void dt_h4_tx_average(unsigned n){sim_avg=n;}
+static void dt_h4_tx_run(bool run){sim_run=run;}
+static bool dt_h4_tx_ready(void){return sim_fresh;}
+static void dt_h4_tx_invalidate(void){sim_fresh=false;}
+#endif
 #define CAL_LOAD 0
 #define CAL_OPEN 1
 #define CAL_SHORT 2
@@ -131,7 +148,7 @@ static struct { uint8_t _reserved; float _cal_data[5][SWEEP_POINTS_MAX][2]; } cu
 static int import_calls;
 static int dt_import_old_cal(void) { import_calls++; return 0; }
 
-static struct { uint8_t _reserved[4]; uint8_t _brightness; uint8_t _band_mode; } config = {{0}, 70, 0};
+static struct { uint8_t _reserved[4]; uint8_t _brightness; uint8_t _band_mode; uint16_t _vna_mode; } config = {{0}, 70, 0};
 static int band_mode_set = -1;
 static void si5351_set_band_mode(uint16_t t) { band_mode_set = t; }
 static properties_t slots[SAVEAREA_MAX]; static bool slot_used[SAVEAREA_MAX];
@@ -186,8 +203,15 @@ static const properties_t *get_properties(int id) { return slot_used[id] ? &slot
 // As main.c: a sweep that completed is fresh until update_frequencies() changes what is swept.
 // set_sweep_frequency() and load_properties() always call it, set_sweep_points() when the count changes.
 static bool dt_sweep_fresh;
-static void set_sweep_points(int n) { if (n != sweep_points) dt_sweep_fresh = false; sweep_points = n; }
+static void set_sweep_points(int n) { if (n != sweep_points) dt_sweep_fresh=false; sweep_points=n;
+#ifdef DT_H4_SOLT
+sim_fresh=false;
+#endif
+}
 static void set_sweep_frequency(int t, freq_t f) {
+#ifdef DT_H4_SOLT
+sim_fresh=false;
+#endif
   dt_sweep_fresh = false;
   if (t == ST_CW) { frequency0 = frequency1 = f; return; }
   if (t == ST_START) { frequency0 = f; if (frequency1 < f) frequency1 = f; }
@@ -200,6 +224,9 @@ static int load_properties(int id) {
   cal_sweep_points = p->_cal_sweep_points; frequency0 = p->_frequency0; frequency1 = p->_frequency1; sweep_points = p->_sweep_points;
   current_props._reserved = p->_reserved;
   memcpy(cal_data, p->_cal_data, sizeof cal_data);   // the terms come with the slot, as on the unit
+#ifdef DT_H4_SOLT
+sim_fresh=false;
+#endif
   return 0;
 }
 static int sim_flash_bad;              // pretend flash did not keep a calibration
@@ -361,10 +388,19 @@ static void sim_sweep(void) {
     if (glitch && sweep_points > 50 && (i == 23 || i == 117)) g = -g;   // one-point spikes, as at a generator mode change
     if (attached == PART_NOTHING) g *= stray_k && i % stray_k == stray_k - 1 ? stray_g : nothing_g;
     measured[0][i][0] = creal(g); measured[0][i][1] = cimag(g);
+#ifdef DT_H4_SOLT
+    double x=(i-(sweep_points-1)*0.5)/((sweep_points-1)*0.2), a=sim_s21_gain*pow(10,-3*x*x/20);
+    double phase=-2*M_PI*f*(20e-9-electrical_delayS21);
+    measured[1][i][0]=a*cos(phase);measured[1][i][1]=a*sin(phase);
+#else
     double complex t = raw_s21(attached, f);         // PORT 2: every sweep measures it
     if (cal_status & CALSTAT_APPLY) t *= et_at(f);
     measured[1][i][0] = creal(t); measured[1][i][1] = cimag(t);
+#endif
   }
+#ifdef DT_H4_SOLT
+  sim_fresh=true;
+#endif
 }
 static void cal_collect(int type) {
   if (cal_frequency0 != frequency0 || cal_frequency1 != frequency1 || cal_sweep_points != sweep_points) {
@@ -392,6 +428,29 @@ static void cal_done(void) {
   if (!(cal_status & CALSTAT_ET)) for (int i = 0; i < SWEEP_POINTS_MAX; i++) { cal_data[CAL_THRU][i][0] = 1; cal_data[CAL_THRU][i][1] = 0; }
   cal_status |= CALSTAT_APPLY;
 }
+#ifdef DT_H4_SOLT
+static void dt_h4_solt_begin(void){
+  cal_status=CALSTAT_H4_SOLT;cal_frequency0=frequency0;cal_frequency1=frequency1;cal_sweep_points=DT_H4_SOL_POINTS;
+  set_sweep_points(DT_H4_SOL_POINTS);memset(cal_data,0,sizeof cal_data);
+}
+static bool dt_h4_solt_collect(unsigned type){
+  if(type>CAL_THRU||!(cal_status&CALSTAT_H4_SOLT)||cal_status&CALSTAT_APPLY)return false;
+  unsigned required=type==CAL_SHORT?CALSTAT_OPEN:type==CAL_LOAD?(CALSTAT_OPEN|CALSTAT_SHORT):type==CAL_THRU?(CALSTAT_OPEN|CALSTAT_SHORT|CALSTAT_LOAD):0;
+  if((cal_status&required)!=required)return false;
+  cal_status&=~((1u<<type)|(type==CAL_OPEN?(CALSTAT_SHORT|CALSTAT_LOAD|CALSTAT_THRU):type==CAL_SHORT?(CALSTAT_LOAD|CALSTAT_THRU):type==CAL_LOAD?CALSTAT_THRU:0));
+  for(unsigned k=0;k<DT_H4_SOL_POINTS;k++){
+    dt_cpx rx=dt_c(type==CAL_OPEN?1:type==CAL_SHORT?(sim_bad_short?1:-1):sim_bad_load?1:0,0),tx=dt_c(0,0);
+    if(type==CAL_THRU){rx=dt_c(.08f,0);tx=dt_c(sim_bad_thru?0:1,0);}
+    if(!dt_h4_capture_point(cal_data,type,k,rx,tx))return false;
+  }
+  cal_status|=1u<<type;sim_now+=800;return true;
+}
+static bool dt_h4_solt_finish(void){
+  if((cal_status&15)!=15)return false;
+  for(unsigned k=0;k<DT_H4_SOL_POINTS;k++){dt_solt_point p=dt_h4_point(cal_data,k,k,0);if(!dt_h4_point_valid(&p)){cal_status&=~(CALSTAT_THRU|CALSTAT_APPLY);return false;}}
+  cal_status|=CALSTAT_APPLY|CALSTAT_ENHANCED_RESPONSE;set_sweep_points(SWEEP_POINTS_MAX);return true;
+}
+#endif
 static void dt_sweep_now(freq_t lo, freq_t hi, uint16_t points) {
   set_sweep_points(points); set_sweep_frequency(ST_START, lo); set_sweep_frequency(ST_STOP, hi); sim_sweep();
 }
@@ -434,7 +493,11 @@ static void sim_flash_write(const void *buf) { memcpy(fake_flash, buf, DT_RESULT
 // Test driver
 //------------------------------------------------------------------------------
 static int fails, shot_n;
-static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV", "CUSTOM"};
+static const char *view_name[] = {"MENU", "CHECK", "MULTI", "GROUPS", "BANDS", "CAL_SETUP", "CAL_STEP", "CAL_DONE", "SETTINGS", "ABOUT", "SAVED", "TUNE", "KEYPAD", "CHART", "CABLE", "HELP", "CABLE_TBL", "COAXT", "ADV", "CUSTOM", "FILTER", "CHOKE"
+#ifdef DT_H4_SOLT
+, "TX", "TX_OPTIONS", "TX_MORE", "TX_ANALYSIS", "TX_SLOT"
+#endif
+};
 
 // Every soft-key label must be drawable in the key font (dt_screens.c soft_keys: dt_font_bodyb).
 // The fonts are subsets (tools/dtfont.py), and a character outside the subset has an empty glyph,
@@ -458,9 +521,16 @@ static void check_key_labels(void) {
   }
 }
 static void loop_once(void) {           // one pass of the firmware's main loop
+#ifdef DT_H4_SOLT
+  if(!sim_run){sim_now+=300;return;}
+#endif
+  #ifdef DT_H4_SOLT
+  if(sim_run){sim_sweep();dt_ui_draw(REDRAW_PLOT);}else dt_ui_draw(0);
+  #else
   sim_sweep();
   dt_sweep_fresh = true;                 // main.c: the sweep completed
   if (!dt_ui_draw(REDRAW_PLOT)) {}
+  #endif
   check_key_labels();
   sim_now += 300;
 }
@@ -480,6 +550,9 @@ static void expect_view(int v, int sel) {
 static int thru_auto_skip = 1;
 static void keyl(const char *label);
 static void skip_thru(void) {
+#ifdef DT_H4_SOLT
+  return;
+#endif
 #ifdef DT_S21
   if (thru_auto_skip && U.active && U.view == V_CAL_STEP && U.cal_step == 3 && !U.cal_busy) { thru_auto_skip = 0; keyl("SKIP"); thru_auto_skip = 1; }
 #endif
@@ -846,7 +919,97 @@ static void help_fits(const char *what, int view) {
 #endif
 
 int main(int argc, char **argv) {
-#if defined(DT_FV2)
+#if defined(DT_H4_SOLT)
+  dt_ui_start();loop_once();
+  expect("fresh H4 does not create legacy starter records",dt_any_cal_slot()<0&&!(cal_status&CALSTAT_APPLY));
+  expect_view(V_MENU,-1);dt_build_model();
+  expect("H4 main menu has explicit S21 entry",M.n_items==M_COUNT&&M_COUNT==10&&!strcmp(M.items[M_TX].label,"S21 Transmission"));
+  expect("S21 main menu row fully above soft keys",DT_STATUS_H+(M_TX+1)*DT_MENU_ROW_H<=DT_KEYS_Y);
+  expect("English S21 row label fits",dt_text_width(&dt_font_big,M.items[M_TX].label)<=DT_W-70);
+  shot("h4_main_menu_en");
+  tap(150,DT_STATUS_H+M_TX*DT_MENU_ROW_H+DT_MENU_ROW_H/2);expect_view(V_TX,-1);expect("main menu touch opens S21",U.tx_from==1);shot("s21_from_main_menu_en");
+  keyl("BACK");expect_view(V_MENU,M_TX);shot("h4_main_menu_selected_en");push();expect_view(V_TX,-1);keyl("BACK");expect_view(V_MENU,M_TX);
+  dt_go(V_CAL_SETUP,0);dt_select();loop_once();
+  expect("SOLT calibration grid",sweep_points==143);expect("THRU cannot precede OSL",!dt_h4_solt_collect(CAL_THRU)&&!(cal_status&CALSTAT_THRU));expect("incomplete SOLT cannot apply",!dt_h4_solt_finish()&&!(cal_status&CALSTAT_APPLY));
+  push();sim_bad_short=true;push();expect("duplicate OPEN/SHORT refused before LOAD",U.cal_step==1&&U.cal_warn==5&&!(cal_status&CALSTAT_SHORT));sim_bad_short=false;keyl("RETRY");
+  sim_bad_load=true;push();expect("duplicate LOAD refused before THRU",U.cal_step==2&&U.cal_warn==5&&!(cal_status&CALSTAT_LOAD));sim_bad_load=false;keyl("RETRY");expect("THRU fourth step",U.cal_step==3);shot("solt_thru");
+  sim_bad_thru=true;push();expect("invalid THRU stays in wizard",U.view==V_CAL_STEP&&U.cal_warn==5&&!(cal_status&CALSTAT_APPLY));
+  shot("solt_invalid_thru");
+  sim_bad_thru=false;keyl("RETRY");expect_view(V_CAL_DONE,-1);dt_build_model();expect("completion identifies four standards",M.cal_steps==4);shot("solt_saved");
+  expect("packed slot saved and 201 measurement grid restored",slot_used[0]&&(slots[0]._cal_status&0x90f)==0x90f&&slots[0]._cal_sweep_points==143&&sweep_points==201);
+  dt_select_band(5);dt_go(V_ADV,A_TX);dt_select();loop_once();expect_view(V_TX,-1);dt_build_model();
+  expect("S21 chart and bandwidth",M.chart_n==DT_CHART_MAX&&M.tx_bw>0&&M.tx_q>0);
+  float dlo=19.999f,dhi=20.001f;tx_plot_limits(&dlo,&dhi,TX_DELAY);expect("delay graph minimum span prevents numerical noise magnification",dhi-dlo>.099f&&dlo<20&&dhi>20);
+  const char *fmt_names[]={"logmag","phase","linear","unwrap","delay","real","imag"};
+  const char *fmt_labels[]={"LOG MAG (dB)","PHASE (deg)","LINEAR","UNWRAP (deg)","DELAY (ns)","REAL","IMAG"};
+  for(int i=0;i<TX_FORMATS;i++){
+    dt_build_model();expect("format cycles",U.tx_format==i);
+    expect("valid display list",!dt_gfx_overflow());
+    expect("format label matches physical unit",!strcmp(M.tx_label,fmt_labels[i]));
+    int k=U.tx_mk[0];double x=(k-(sweep_points-1)*.5)/((sweep_points-1)*.2);
+    double mag=pow(10,-3*x*x/20),ph=-2*M_PI*getFrequency(k)*20e-9;
+    double want[]={-3*x*x,atan2(sin(ph),cos(ph))*180/M_PI,mag,atan2(sin(ph),cos(ph))*180/M_PI,20,mag*cos(ph),mag*sin(ph)};
+    expect("format readout agrees with independent synthetic signal",fabs(M.tx_value[0]-want[i])<.05);
+    for(const unsigned char *ch=(const unsigned char *)M.tx_label;*ch;ch++)
+      expect("format character available in rendered font",*ch>=dt_font_body.first&&*ch<=dt_font_body.last&&dt_font_body.g[*ch-dt_font_body.first].adv>0);
+    char name[40];snprintf(name,sizeof name,"s21_format_%s",fmt_names[i]);shot(name);keyl("FMT");
+  }
+  keyl("MARK");expect("second marker active",U.tx_marker==1);
+  tap(DT_CHART_PX+DT_CHART_PW/2,DT_CHART_PY+50);dt_build_model();
+  expect("touch marker near chart center",abs((int)U.tx_mk[1]-(sweep_points-1)/2)<=2);
+  int before=U.tx_mk[1];jog(1);expect("jog moves active marker one point",abs((int)U.tx_mk[1]-before)==1&&U.tx_mk[0]==0);
+  expect("marker frequency follows selected point",M.tx_freq[1]==getFrequency(U.tx_mk[1]));
+  keyl("SET");expect_view(V_TX_OPTIONS,-1);U.sel=0;push();U.sel=1;push();keyl("BACK");dt_build_model();
+  expect("overlay and normalization enabled",M.tx_overlay&&M.tx_norm);
+  expect("normalization makes selected marker zero dB",fabs(M.tx_value[1])<.01);
+  float bw3=M.tx_bw;keyl("SET");shot("s21_settings_english");
+  U.sel=2;push();expect("aperture changes to two points",U.tx_aperture==1);
+  U.sel=3;push();expect("threshold changes to 6 dB",U.tx_drop==6);
+  U.sel=4;push();expect("positive electrical delay set",fabs(electrical_delayS21-1e-9)<1e-12);
+  U.sel=6;unsigned enhanced=cal_status&CALSTAT_ENHANCED_RESPONSE;push();expect("response mode toggles",(cal_status&CALSTAT_ENHANCED_RESPONSE)!=enhanced);
+  keyl("BACK");dt_build_model();expect("6 dB bandwidth wider than 3 dB",M.tx_bw>bw3);
+  for(int j=0;j<TX_DELAY;j++)keyl("FMT");dt_build_model();expect("delay correction is reflected in UI",fabs(M.tx_value[1]-19)<.05);
+  for(int j=TX_DELAY;j<TX_FORMATS;j++)keyl("FMT");
+  keyl("SET");U.sel=5;push();expect("negative step restores electrical delay",fabs(electrical_delayS21)<1e-12);
+  U.sel=6;push();U.sel=3;push();U.sel=3;push();expect("threshold cycles back to 3 dB",U.tx_drop==3);
+  freq_t oldlo=frequency0;U.sel=7;push();expect("band change alters frequency range",frequency0!=oldlo);keyl("BACK");dt_build_model();expect("band change resets normalization and markers",!U.tx_norm&&U.tx_mk[0]==0&&U.tx_mk[1]==sweep_points-1);
+  dt_h4_tx_invalidate();dt_build_model();expect("incomplete sweep hidden",M.chart_n==0);loop_once();
+  for(int i=0;i<DT_THEME_COUNT;i++){DT_CFG_THEME=(DT_CFG_THEME&0xF0)|i;U.dirty=true;loop_once();dt_build_model();expect("theme selected and display list valid",M.theme==i&&!dt_gfx_overflow());}
+  shot("s21_english");
+  keyl("SET");U.sel=8;push();strcpy(U.kp,"10");keyl("MHz");expect("custom start applied",frequency0==10000000);
+  U.sel=9;push();strcpy(U.kp,"20");keyl("MHz");expect("custom stop applied",frequency1==20000000);
+  U.sel=10;push();expect("51 points",sweep_points==51);U.sel=10;push();expect("101 points",sweep_points==101);
+  U.sel=11;push();expect_view(V_TX_MORE,-1);shot("s21_more");keyl("M2 OFF");expect("delta marker disabled",U.tx_delta_off&&U.tx_marker==0);keyl("M2 ON");expect("delta marker restored",!U.tx_delta_off);
+  U.sel=0;push();strcpy(U.kp,"15");keyl("MHz");expect("center applied",frequency0==10000000&&frequency1==20000000);
+  U.sel=1;push();strcpy(U.kp,"2");keyl("MHz");expect("span applied",frequency0==14000000&&frequency1==16000000);
+  U.sel=2;push();expect("averaging forwarded",sim_avg==2);
+  U.sel=5;push();expect("reference stored",dt_tx_has_ref());U.sel=7;push();expect("pointwise normalized",U.tx_full_norm);
+  keyl("BACK");keyl("BACK");dt_build_model();expect("normalized curve flat",fabs(M.ca[0])<.02&&fabs(M.ca[50])<.02);shot("s21_normalized");
+  sim_s21_gain=.5;loop_once();dt_build_model();expect("full reference removes shape and retains DUT loss",fabs(M.ca[0]+6.0206)<.02&&fabs(M.ca[50]+6.0206)<.02&&!dt_gfx_overflow());shot("s21_normalized_dut");sim_s21_gain=1;loop_once();
+  keyl("SET");U.sel=11;push();U.sel=7;push();U.sel=6;push();U.sel=6;push();U.sel=8;push();expect("peak search",abs((int)U.tx_mk[U.tx_marker]-50)<=1);
+  U.sel=9;push();expect("minimum search",U.tx_mk[U.tx_marker]==0||U.tx_mk[U.tx_marker]==100);
+  U.sel=11;push();expect_view(V_TX_ANALYSIS,-1);shot("s21_analysis");keyl("BACK");
+  U.sel=3;push();expect("hold stops sweep",!sim_run&&U.tx_hold==2);keyl("SET");U.sel=11;push();U.sel=4;push();expect("single sweep holds after completion",!sim_run&&U.tx_hold==2);
+  {float held=measured[1][50][0];sim_s21_gain=.5;loop_once();expect("held samples not replaced",measured[1][50][0]==held);sim_s21_gain=1;}
+  keyl("SET");U.sel=11;push();U.sel=3;push();expect("run resumes",sim_run&&!U.tx_hold);
+  keyl("CAL");expect_view(V_TX_SLOT,-1);shot("s21_slots");U.sel=SAVEAREA_MAX;push();expect("raw mode",U.tx_raw&&!(cal_status&CALSTAT_APPLY));keyl("CAL");U.sel=SAVEAREA_MAX;push();expect("calibrated mode restored",!U.tx_raw&&(cal_status&CALSTAT_APPLY));
+  keyl("CAL");U.sel=6;push();expect_view(V_CAL_STEP,-1);push();push();push();push();expect_view(V_CAL_DONE,-1);expect("custom slot saved",slots[6]._cal_frequency0==14000000&&slots[6]._cal_frequency1==16000000);keyl("S21");expect("custom grid restored",frequency0==14000000&&frequency1==16000000&&sweep_points==101);
+  dt_tx_open();loop_once();
+  uint16_t saved_cal=cal_status;cal_status&=~CALSTAT_APPLY;dt_build_model();expect("uncalibrated status",!strcmp(M.tx_status,"RAW / NO CAL"));cal_status=CALSTAT_APPLY;dt_build_model();expect("legacy SOL requires THRU for transmission",!strcmp(M.tx_status,"THRU needed"));cal_status=saved_cal;
+  keyl("CAL");expect_view(V_TX_SLOT,-1);U.sel=SAVEAREA_MAX+1;push();expect_view(V_CAL_SETUP,-1);dt_build_model();expect("SOLT only setup, no mode switch",!strcmp(M.title,"SOLT CALIBRATE")&&(!M.keys[4]||strcmp(M.keys[4],"MODE")));shot("solt_only_setup_en");keyl("MENU");expect_view(V_TX,-1);
+  keyl("CAL");U.sel=SAVEAREA_MAX+1;push();keyl("START");expect_view(V_CAL_STEP,-1);keyl("BACK");expect_view(V_CAL_SETUP,-1);keyl("MENU");expect_view(V_TX,-1);
+  keyl("CAL");U.sel=SAVEAREA_MAX+1;push();keyl("START");push();push();push();push();expect_view(V_CAL_DONE,-1);keyl("S21");expect_view(V_TX,-1);
+  dt_go(V_ADV,A_LANG);push();expect("Chinese selected",dt_lang==1&&(config._vna_mode&DT_FLAG_LANG_ZH));expect("translation present",strcmp(dt_tr("S21 SETTINGS"),"S21 SETTINGS")!=0);
+  expect("OPEN standard has distinct contextual translation",strcmp(dt_tr("OPEN standard"),"OPEN standard")!=0&&strcmp(dt_tr("OPEN standard"),dt_tr("OPEN"))!=0);
+  dt_lang=0;memset(&U,0,sizeof U);dt_ui_start();expect("language restored after UI state reset",dt_lang==1);
+  dt_go(V_MENU,M_TX);loop_once();dt_build_model();expect("Chinese S21 menu entry translated",strcmp(dt_tr(M.items[M_TX].label),M.items[M_TX].label)!=0);
+  expect("Chinese S21 row label fits",dt_text_width(&dt_font_big,M.items[M_TX].label)<=DT_W-70);shot("h4_main_menu_zh");
+  tap(150,DT_STATUS_H+M_TX*DT_MENU_ROW_H+DT_MENU_ROW_H/2);expect_view(V_TX,-1);expect("Chinese main menu opens S21",U.tx_from==1);shot("s21_from_main_menu_zh");keyl("BACK");expect_view(V_MENU,M_TX);
+  dt_go(V_ADV,A_TX);dt_select();loop_once();shot("s21_chinese");expect("Chinese display list",!dt_gfx_overflow());
+  keyl("SET");shot("s21_settings_chinese");expect("Chinese settings display list",!dt_gfx_overflow());U.sel=11;push();shot("s21_more_chinese");expect("Chinese extended menus display list",!dt_gfx_overflow());U.sel=11;push();shot("s21_analysis_chinese");keyl("BACK");keyl("BACK");keyl("BACK");
+  keyl("CAL");U.sel=SAVEAREA_MAX+1;push();shot("solt_setup_chinese");keyl("START");push();push();push();shot("solt_thru_chinese");keyl("BACK");keyl("MENU");expect_view(V_TX,-1);
+  printf("H4 SOLT/S21 UI: %d failures\n",fails);if(!fails)puts("ALL PASSED");return fails!=0;
+#elif defined(DT_FV2)
   return dt_sim_fv2();
 #elif defined(DT_V2)
   return dt_sim_v2();
