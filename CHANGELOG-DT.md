@@ -27,6 +27,151 @@ DipStick Lite（2.8" NanoVNA-H，STM32F072）的本地化改动，H4 版本不�
 - **测试**：Lite 模拟器同步更新（`tools/sim/lite_font.h`、`lite_golden.txt`），
   中文界面截图见 `doc/dt-lite/*-zh.png`。
 
+## DT-2.0 (4" NanoVNA-H4, in testing)
+- **The firmware is in two parts, to make room.** DT-1.17 had 20 bytes to
+  spare below the place where the stock firmware keeps its factory
+  calibration. The file now goes around it: part A as before, the factory
+  calibration left alone, and part B above it with four of DipStick's fonts.
+  That frees about 22 KB for fixes and features. The layout is
+  KJ5HST's, from issue #147, first tried on his H4.
+- **The H4 file is a `.dfu` or a `.hex`, not a `.bin`.** A `.bin` of both parts
+  would carry zeros across the factory calibration and erase it. With
+  dfu-util: `dfu-util -a 0 -D NanoVNA-H4_DT-2.0.dfu`, then switch off and on.
+- **DipStick checks that both parts belong together.** If the second part is
+  missing, cut short or from another build, the H4 says so on its screen and
+  goes to update mode. Nothing is drawn from it.
+- The calibration slots, saved results and settings are where they were, so an
+  update from DT-1.x keeps them.
+- Known: a first install over the stock firmware loses what was saved in stock
+  slots 1 and 2. The factory calibration in slot 0 is kept and imported, and
+  the backup from the install steps holds all of them.
+- **New: Custom range.** BANDS has a fifth row, Custom range: type a start
+  and an end frequency and it works like a band of your own, for anything the
+  lists do not have (8m, 4m, Freenet, PMR446, a filter's passband). Antenna
+  Check, the charts and Tune Mode run on it, and the sweep is exactly what you
+  typed. It uses a calibration that covers the range, or its own from This band
+  only. One range is kept, also when the unit is off, and results saved on it
+  show as Custom. From issue #119; it also answers #226, #243 and #251.
+- **New: Everything, a fourth range in Calibrate.** One calibration over 1.5 to
+  1000 MHz. DipStick uses it only where no other calibration reaches: between
+  HF and VHF/UHF, between VHF/UHF and LoRa, and for a custom range anywhere
+  in it, which then opens without calibrating first. It is rough, with its
+  points 5 MHz apart, so HF all bands, VHF/UHF, LoRa/33cm and This band only
+  stay the accurate ones and are still chosen wherever they cover the range.
+  Its place in memory stays a band's until you calibrate it. The Custom range
+  screen now names the calibration a range will use, or says NO CAL.
+- **New: type any frequency in Antenna Check.** TARGET used to refuse a
+  frequency outside the band on screen ("Outside this band's sweep"). Now
+  Antenna Check goes there: to the band the frequency belongs to, or, when no
+  band has it, to a custom range 5% either side of it. With Everything
+  calibrated that is any frequency from 1.5 to 1000 MHz with nothing to
+  calibrate first.
+- **Calibrate shows what is done.** A range calibrated on this unit is listed
+  in green, and so is This band only when the band has a calibration of its
+  own. The note under the list says it for the highlighted row.
+- **New: PORT 2 screens, under Advanced.** They measure what gets from PORT 1 to
+  PORT 2.
+  - **Loss / Gain**: the curve in dB with a marker, the loss or gain at the
+    marker and the least loss in the sweep. BAND shows the band as Antenna
+    Check sweeps it, WIDE a third of its frequency to three times it.
+  - **Filter Check**: connect a filter between the ports and press MEASURE. It
+    says whether it is a band-pass, low-pass, high-pass or notch, how much
+    your band loses in it, where it passes (down 3 dB at the edges), and what
+    it does at half, twice and three times your frequency. Two sweeps: a wide
+    one for the shape, a close one for the edges.
+  - **Choke Check**: a common-mode choke between the two center pins, and how
+    many dB it blocks on each HF band, 160m to 10m, with a rating and the
+    impedance that goes with it (30 dB is about 3 k ohm).
+
+  Readings under about -60 dB are shown as "under -60 dB": the H4 cannot
+  tell less than that from nothing.
+- **New: the THRU step of the calibration.** After OPEN, SHORT and LOAD the
+  calibration is saved, and a fourth step offers to measure a cable joining
+  PORT 1 to PORT 2. It is optional: SKIP leaves the calibration as it is. A
+  PORT 2 screen that finds its calibration without it asks for it and adds it
+  with one reading, to a starter calibration as well. If PORT 2 hears nothing
+  (no cable), it says so and keeps the calibration as it was.
+- **Calibration steps: a tap on the highlighted step measures.** The row has
+  a "now" arrow and looks like a button, and tapping it did nothing, so a
+  calibration could be tapped through without ever being measured.
+- **Calibrate: CLEAR removes one calibration.** On a row that is calibrated
+  on this unit, CLEAR (twice) removes it. A band that used it then uses the
+  next calibration that covers it, and a range left with nothing gets its
+  starter back.
+- **A band's own calibration reads BAND ONLY** in the band lists. It used to
+  read "SLOT 5".
+- **Fixed: a typed 0 on the number pad was called "too high".**
+- **Fixed: a band list could name another calibration than the one the band
+  was measured with.** A band is swept half a band wider than its edges, and
+  the list looked at the edges only.
+- **Fixed: with nothing connected, Antenna Check flickered between "No load"
+  and HIGH** on a calibration that was not perfect (issue #170). It says No
+  load when most of the sweep reflects everything. KJ5HST's fix.
+- **Fixed: with every band slot in use, This band only made band
+  calibrations take turns in one slot.** It now uses a preset slot whose
+  imported calibration no band needs, and starter calibrations go to a free
+  slot. KJ5HST's fix.
+- **Fixed: BACK on the main menu before any band was chosen** opened an
+  Antenna Check with no band. It opens the band list. KJ5HST's fix.
+- **Fixed: "press again" in Settings** stayed armed after leaving the screen
+  (issue #228), and **Cable Check named a band for a loss** it had not
+  measured yet. tanganyika's fixes.
+- **8 KB of working memory freed:** the display list moved to memory the H4
+  was not using. tanganyika's change.
+- The Windows kit's closing text now says plainly that an update needs
+  nothing more: the three things it lists are for a first install.
+
+## DT-1.17 (4" NanoVNA-H4)
+Fixes only, no new features. Most of them came from KJ5HST's review of the H4
+build (issues #120 to #130).
+- **Fixed: installing over the stock firmware erased the factory calibration**
+  (issue #127). The DT-1.16 file was slightly too big and ran into the place
+  where the stock firmware keeps its first saved calibration. The file now
+  ends before it, and the build stops if it ever grows past that point. If
+  DT-1.16 cost you the factory calibration and you kept the backup from the
+  install steps: flash the backup, then DT-1.17, and it is imported.
+- **Fixed: importing from stock could lose calibrations.** Stock slots were
+  erased before they had been read (issue #120), and the stock firmware's
+  delay, offset and TDR settings came across with them (issue #121).
+- **"This band only" no longer overwrites another band's calibration without
+  asking** (issue #129). It picks a free slot first. When it has to replace
+  one, the row reads "press again" and the note names the band, for example
+  "Replaces what 70cm uses. START again." Calibrations brought in from stock
+  are replaced before ones made on the unit, narrowest first. The band list
+  shows each band's own slot.
+- **Fixed: a new band could show the previous band's sweep** in Antenna Check
+  and Tune Mode (issue #123), and BACK from the main menu could show Antenna
+  Check with another range's sweep (issue #124).
+- **Calibrate refuses a calibration whose OPEN and SHORT read alike**, with no
+  IGNORE (issue #122). BACK out of a calibration loads the saved one again.
+- **Starter calibrations say STARTER on every screen** and earn no rating
+  (issue #126).
+- Fixed: long numbers overran their space on the impedance, band-edge, Saved
+  Results and COMPARE screens (issue #125).
+- Fixed: on Saved Results the armed DELETE key now reads CONFIRM (issue #128).
+- Fixed: after changing the Generator chip setting, the receiver gain and the
+  generator are set up again at once (pull request #148).
+- The H4 waits for its measuring converter to be ready at start-up.
+- Known: with nothing connected, Antenna Check can flick between "No load" and
+  HIGH on a few bands, MURS among them (issue #170). It was in DT-1.16 too. A
+  fix is written and waits for room in the next version.
+- Known: "This band only" has four slots. Once all four hold calibrations
+  made on the unit, a fifth replaces one of them, and two bands can take turns
+  in the same slot. It asks first. A fix waits for room in the next version.
+- Known: on the very first start, before any band has been chosen, BACK on the
+  main menu does nothing. Choose a band once and it works.
+- Known: calibrations saved by stock firmware older than about v1.2.20 are
+  kept in a different place and are not imported. Calibrate after installing.
+- Run on real units. Across the test builds every line of the release
+  checklist passed on at least two different H4s (hardware 4.2, 4.3_MS and
+  4.4_ZK; the reports are in issue #176). Test 4, which is this file byte for
+  byte, was run on three of them: the general checks, the new "This band only"
+  questions and BACK from the menu on hardware 4.2 (alekm); the whole list but
+  USB and updating on a 4.4_ZK from stock, where the two "Known" items above
+  about "No load" and "This band only" were found (TrashHauler); and the
+  import, "This band only" and factory calibration checks on a second 4.4_ZK
+  (KJ5HST).
+
 ## DT-1.16 (4" NanoVNA-H4)
 - **MENU and BACK are always the last key, at the bottom right** (issue #100,
   asked for by mikepesh). The key that leaves a screen sat in five different
