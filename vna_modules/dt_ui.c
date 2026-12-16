@@ -22,7 +22,7 @@
 #ifdef DT_H4_SOLT
 #if defined(__arm__) && defined(__GNUC__)
 #pragma GCC push_options
-#pragma GCC optimize ("Os")
+#pragma GCC optimize ("Oz")
 #endif
 #include "dt_transmission.h"
 #include "dt_i18n.h"

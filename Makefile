@@ -20,7 +20,7 @@ ifeq ($(USE_OPT),)
 # calibration slot 0 (a seller's factory calibration): flashing erases every page the image
 # touches, so a bigger image erases that calibration before DipStick can import it. The
 # linker script stops the build if it grows past that.
-USE_OPT = -Os -ggdb -fomit-frame-pointer --specs=nano.specs -fstack-usage -std=c11
+USE_OPT = $(if $(filter F303,$(TARGET)),-Oz,-Os) -ggdb -fomit-frame-pointer --specs=nano.specs -fstack-usage -std=c11
 #USE_OPT+=-fstack-protector-strong
 endif
 # additional options, use math optimisations
@@ -317,10 +317,10 @@ include $(RULESPATH)/rules.mk
 # These files stay at -O2 (signal processing, fast maths); the rest is -Os.
 # (lcd.c at -O2 costs 1.6 KB for DMA set-up code: not worth it)
 DT_HOT_SRC = dsp vna_math
-$(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Os,-O2,$(OPT))
+$(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Oz,-O2,$(subst -Os,-O2,$(OPT)))
 ifeq ($(TARGET),F303)
 # Keep explicit linker-selected font sections and the build markers visible to the linker.
-$(OBJDIR)/dt_fonts.o $(OBJDIR)/ui.o: OPT += -fno-lto
+$(OBJDIR)/dt_fonts.o: OPT += -fno-lto
 endif
 
 ifeq ($(TARGET),F303)

@@ -19,7 +19,7 @@
 #endif
 #if defined(DT_H4_SOLT) && defined(__arm__) && defined(__GNUC__)
 #pragma GCC push_options
-#pragma GCC optimize ("Os")
+#pragma GCC optimize ("Oz")
 #endif
 
 //------------------------------------------------------------------------------

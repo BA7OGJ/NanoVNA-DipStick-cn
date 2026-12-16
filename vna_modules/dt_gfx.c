@@ -247,6 +247,25 @@ static void draw_glyph(int gx, int gy, const dt_font_t *f, const dt_glyph_t *g, 
   if (r0 < 0) r0 = 0;
   if (r1 > h) r1 = h;
   if (r0 >= r1) return;
+#ifdef DT_H4_SOLT
+  if(f->rle==2){
+    const uint8_t *d=f->bits+(g->off&0x7fff);
+    if(!(g->off&0x8000)){
+      for(int r=r0;r<r1;r++)for(int col=0;col<w;col++){
+        unsigned i=r*w+col,a=(d[i>>2]>>(6-2*(i&3)))&3;
+        if(a)blend(gx+col,gy+r,c,a*5);
+      }
+    }else{
+      int pos=0,end=r1*w,start=r0*w;
+      while(pos<end){unsigned v=*d++,a=(v>>6)*5,n=(v&63)+1;
+        if(a&&pos+(int)n>start)for(int i=pos>start?pos:start;i<end&&i<pos+(int)n;i++)
+          blend(gx+i%w,gy+i/w,c,a);
+        pos+=n;
+      }
+    }
+    return;
+  }
+#endif
   const uint8_t *d = f->bits + g->off;
   if (!f->rle) {
     for (int r = r0; r < r1; r++)
