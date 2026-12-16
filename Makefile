@@ -14,14 +14,14 @@ endif
 
 # Compiler options here.
 ifeq ($(USE_OPT),)
- ifeq ($(TARGET),F303)
-USE_OPT = -O2 -fno-inline-small-functions -ggdb -fomit-frame-pointer -falign-functions=16 --specs=nano.specs -fstack-usage -std=c11
-#USE_OPT+=-fstack-protector-strong
- else
-# DipStick Lite (the H, 128 KB): built for size. What runs per sweep point or
-# per pixel stays at -O2: DT_HOT functions (nanovna.h) and DT_HOT_SRC below.
+# Both built for size. What runs per sweep point or per pixel stays at -O2:
+# DT_HOT functions (nanovna.h) and DT_HOT_SRC below.
+# The H4 image must also end before 0x08023800, where the stock NanoVNA-D firmware keeps
+# calibration slot 0 (a seller's factory calibration): flashing erases every page the image
+# touches, so a bigger image erases that calibration before DipStick can import it. The
+# linker script stops the build if it grows past that.
 USE_OPT = -Os -ggdb -fomit-frame-pointer --specs=nano.specs -fstack-usage -std=c11
- endif
+#USE_OPT+=-fstack-protector-strong
 endif
 # additional options, use math optimisations
 USE_OPT+= -ffast-math -fsingle-precision-constant
@@ -266,6 +266,17 @@ ifeq ($(TARGET),F303)
 else
  UDEFS = -DARM_MATH_CM0 -DVERSION=\"$(VERSION)\" 
 endif
+ifeq ($(TARGET),F303)
+# DipStick 2.0: the H4 firmware is in two parts, with the stock firmware's first calibration
+# slot between them (NANOVNA_STM32_F303/STM32F303xC.ld). Every build gets a number, which both
+# parts carry and part A checks at start-up (ui.c). SOURCE_DATE_EPOCH fixes it for a
+# reproducible build.
+ DT_BUILD_ID := 0x$(shell printf '%08x' $${SOURCE_DATE_EPOCH:-$$(date +%s)})
+ UDEFS += -D__DT_PART_B__ -DDT_BUILD_ID=$(DT_BUILD_ID)u
+# The .bin holds part A only. A .bin of both parts would carry zeros over the stock slot in
+# between and erase the factory calibration when flashed. Install the .dfu or the .hex.
+ BIN = $(CP) -O binary -R .dt_partb
+endif
 # DipStick Lite with a Smith chart and no SD card support: make TARGET=F072 SMITH=1
 ifeq ($(SMITH),1)
  UDEFS+= -DDT_LITE_SMITH
@@ -299,15 +310,31 @@ ULIBS = -lm
 RULESPATH = $(CHIBIOS)/os/common/startup/ARMCMx/compilers/GCC
 include $(RULESPATH)/rules.mk
 
-# DipStick Lite: these files stay at -O2 (signal processing, fast maths);
-# the rest is -Os. (lcd.c at -O2 costs 1.6 KB for DMA set-up code: not worth it)
-ifneq ($(TARGET),F303)
+# These files stay at -O2 (signal processing, fast maths); the rest is -Os.
+# (lcd.c at -O2 costs 1.6 KB for DMA set-up code: not worth it)
 DT_HOT_SRC = dsp vna_math
 $(addprefix $(OBJDIR)/,$(addsuffix .o,$(DT_HOT_SRC))): OPT := $(subst -Os,-O2,$(OPT))
-endif
 
+ifeq ($(TARGET),F303)
+# The H4's two parts in one DfuSe file: dfu-util erases and writes only the pages each part
+# covers, so the stock calibration slot between them is left alone.
+DT_DFU = $(BUILDDIR)/$(PROJECT).dfu
+all: $(DT_DFU)
+$(DT_DFU): $(BUILDDIR)/$(PROJECT).elf $(BUILDDIR)/$(PROJECT).bin tools/dfuse_pack.py
+	@echo Creating $@
+	@$(CP) -O binary -j .dt_partb $< $(BUILDDIR)/$(PROJECT)-partB.bin
+	@python3 tools/dfuse_pack.py $@ \
+	   0x08000000:$(BUILDDIR)/$(PROJECT).bin \
+	   0x$$($(TRGT)nm $< | awk '$$3 == "__dt_partb_start" {print $$1}'):$(BUILDDIR)/$(PROJECT)-partB.bin
+
+# dfu-util stays in update mode after a .dfu; the second command reads 4 bytes and leaves it.
+flash: $(DT_DFU)
+	dfu-util -d 0483:df11 -a 0 -D $(DT_DFU)
+	-dfu-util -d 0483:df11 -a 0 -s 0x08000000:4:leave -U $(BUILDDIR)/leave.tmp && rm -f $(BUILDDIR)/leave.tmp
+else
 flash: build/$(PROJECT).bin
 	dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/$(PROJECT).bin
+endif
 
 dfu:
 	-@printf "reset dfu\r" >/dev/cu.usbmodem401
