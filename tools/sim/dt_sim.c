@@ -52,6 +52,7 @@ static float electrical_delayS21;
 static bool sim_fresh,sim_bad_thru,sim_bad_short,sim_bad_load,sim_run=true;
 static unsigned sim_avg=1;
 static double sim_s21_gain=1;
+static bool sim_native_port2;
 static void dt_h4_tx_average(unsigned n){sim_avg=n;}
 static void dt_h4_tx_run(bool run){sim_run=run;}
 static bool dt_h4_tx_ready(void){return sim_fresh;}
@@ -387,7 +388,7 @@ static void sim_sweep(void) {
 #ifdef DT_H4_SOLT
     double x=(i-(sweep_points-1)*0.5)/((sweep_points-1)*0.2), a=sim_s21_gain*pow(10,-3*x*x/20);
     double phase=-2*M_PI*f*(20e-9-electrical_delayS21);
-    measured[1][i][0]=a*cos(phase);measured[1][i][1]=a*sin(phase);
+    if(sim_native_port2){double complex t=part_s21(attached,f);measured[1][i][0]=creal(t);measured[1][i][1]=cimag(t);}else{measured[1][i][0]=a*cos(phase);measured[1][i][1]=a*sin(phase);}
 #else
     double complex t = raw_s21(attached, f);         // PORT 2: every sweep measures it
     if (cal_status & CALSTAT_APPLY) t *= et_at(f);
@@ -1001,6 +1002,19 @@ int main(int argc, char **argv) {
   dt_go(V_ADV,A_TX);dt_select();loop_once();shot("s21_chinese");expect("Chinese display list",!dt_gfx_overflow());
   keyl("SET");shot("s21_settings_chinese");expect("Chinese settings display list",!dt_gfx_overflow());U.sel=11;push();shot("s21_more_chinese");expect("Chinese extended menus display list",!dt_gfx_overflow());U.sel=11;push();shot("s21_analysis_chinese");keyl("BACK");keyl("BACK");keyl("BACK");
   keyl("CAL");U.sel=SAVEAREA_MAX+1;push();shot("solt_setup_chinese");keyl("START");push();push();push();shot("solt_thru_chinese");keyl("BACK");keyl("MENU");expect_view(V_TX,-1);
+  // Native DT-2.0 PORT 2 screens consume the same packed SOLT calibration.
+  sim_native_port2=true;dt_select_band(3);attached=PART_BPF;dt_go(V_ADV,A_FILTER);push();dt_build_model();
+  expect("native Filter Check accepts packed SOLT",U.view==V_FILTER&&!M.s21_need);
+  keyl("MEASURE");dt_build_model();
+  expect("native bandpass classification",M.fl_type==DTM_FILT_BAND&&fabs(M.fl_lo-6875500.0)<8000&&fabs(M.fl_hi-7435400.0)<8000);
+  expect("native filter loss",fabsf(M.fl_loss+0.65f)<0.06f&&!dt_gfx_overflow());shot("dt2_filter_chinese");
+  keyl("BACK");dt_select_band(5);attached=PART_CHOKE;dt_go(V_ADV,A_CHOKE);push();dt_build_model();
+  expect("native Choke Check accepts packed SOLT",U.view==V_CHOKE&&!M.s21_need);
+  keyl("MEASURE");dt_build_model();
+  expect("native choke measured all HF bands",M.n_items==10&&U.multi_state[0]&&U.multi_state[9]&&U.multi_swr[5]<-30&&!dt_gfx_overflow());shot("dt2_choke_chinese");
+  keyl("BACK");dt_go(V_ADV,A_LOSS);push();loop_once();dt_build_model();
+  expect("native loss/gain accepts packed SOLT",U.view==V_CHART&&U.chart==DT_CHART_LOSS&&!M.s21_need&&M.chart_n);shot("dt2_loss_gain_chinese");
+  expect("new DT2 screen titles translated",strcmp(dt_tr("FILTER CHECK"),"FILTER CHECK")&&strcmp(dt_tr("CHOKE CHECK"),"CHOKE CHECK")&&strcmp(dt_tr("LOSS / GAIN"),"LOSS / GAIN"));
   printf("H4 SOLT/S21 UI: %d failures\n",fails);if(!fails)puts("ALL PASSED");return fails!=0;
 #elif defined(DT_FV2)
   return dt_sim_fv2();

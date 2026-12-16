@@ -6,6 +6,6 @@ typedef struct __attribute__((packed)) { uint16_t off_adv; uint8_t wh, xy; } dt_
 static inline unsigned dt_zadv(const dt_zglyph_t *g){return (g->off_adv&0x8000)?8:14;}
 typedef struct { const dt_zglyph_t *g; const uint8_t *bits; uint8_t height, ascent; } dt_zfont_t;
 
-#define DT_ZH_CHARS 422
+#define DT_ZH_CHARS 428
 
 extern const dt_zfont_t dt_zf_16;   // 14px, line 25
