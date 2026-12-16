@@ -1703,6 +1703,7 @@ bool dt_ui_draw(uint16_t redraw) {
     // it has completed: measured[] still holds the old one, so show nothing until it has
     L.have = false;
     L.dirty = true;
+    redraw &= (uint16_t)~REDRAW_PLOT; // do not analyse the old sweep below
   } else if (redraw & REDRAW_PLOT) {
     dt_sweep_fresh = false;
     static systime_t l_last;
